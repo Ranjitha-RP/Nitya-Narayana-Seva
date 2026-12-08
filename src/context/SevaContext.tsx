@@ -26,14 +26,19 @@ interface SevaContextType {
   isCoordinatorLoggedIn: boolean;
   coordinatorEmail: string;
   currentCoordinator: CoordinatorProfile | null;
-  loginCoordinator: (params: {
-    name: string;
-    phone: string;
-    pin: string;
-    confirmPin: string;
-  }) => { success: boolean; error?: string };
-  quickLoginCoordinator: (phone: string, pin: string) => { success: boolean; error?: string };
-  updateCoordinatorProfile: (updates: Partial<CoordinatorProfile>) => void;
+  requestCoordinatorLogin: (phone: string) => Promise<{
+    status: 'OTP_SENT' | 'ALREADY_REGISTERED' | 'NOT_REGISTERED' | 'INVALID';
+    phone?: string;
+    otpPreview?: string;
+    error?: string;
+  }>;
+  verifyCoordinatorOtp: (
+    phone: string,
+    otp: string
+  ) => Promise<{ success: boolean; error?: string }>;
+  updateCoordinatorProfile: (
+    updates: Partial<CoordinatorProfile>
+  ) => Promise<{ success: boolean; error?: string }>;
   logoutCoordinator: () => void;
   registerVolunteer: (data: {
     requirementId: string;
@@ -62,13 +67,20 @@ interface SevaContextType {
   // Volunteer Authentication & Account
   isVolunteerLoggedIn: boolean;
   currentVolunteer: VolunteerProfile | null;
-  registerOrLoginVolunteerAccount: (params: {
+  requestVolunteerLogin: (params: {
     name: string;
     phone: string;
-    email: string;
-    pin: string;
-    confirmPin: string;
-  }) => Promise<{ success: boolean; error?: string }>;
+    bengaluruLocation: string;
+  }) => Promise<{
+    status: 'OTP_SENT' | 'ALREADY_VERIFIED' | 'INVALID';
+    phone?: string;
+    otpPreview?: string;
+    error?: string;
+  }>;
+  verifyVolunteerOtp: (
+    phone: string,
+    otp: string
+  ) => Promise<{ success: boolean; error?: string }>;
   updateVolunteerProfile: (
     updates: Partial<VolunteerProfile>
   ) => Promise<{ success: boolean; error?: string }>;
@@ -92,9 +104,13 @@ const STORAGE_KEY_REG = 'nns_registrations_clean_v5';
 const STORAGE_KEY_VOL_MOBILE = 'nns_volunteer_mobile_clean_v5';
 const STORAGE_KEY_COORD_AUTH = 'nns_coord_auth_clean_v5';
 const STORAGE_KEY_COORD_PROFILE = 'nns_coord_profile_v5';
+const STORAGE_KEY_COORD_VERIFIED = 'nns_coord_verified_phones_v1';
 const STORAGE_KEY_VOL_AUTH = 'nns_vol_auth_v5';
 const STORAGE_KEY_VOL_PROFILE = 'nns_vol_profile_v5';
 const STORAGE_KEY_VOL_ACCOUNTS = 'nns_vol_accounts_v5';
+const STORAGE_KEY_VOL_VERIFIED = 'nns_vol_verified_phones_v1';
+
+const AUTHORIZED_COORDINATOR_PHONE = '7676387789';
 
 // Clear out legacy mock data from previous version if present in localStorage
 try {
@@ -280,11 +296,18 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (match) {
               const updatedCoord: CoordinatorProfile = {
                 id: match.id,
-                name: match.name,
+                name: match.name || 'NNS Coordinator',
                 phone: match.phone,
-                securityPin: match.security_pin || match.securityPin || localCoord.securityPin,
-                role: match.role || 'Operations Coordinator',
+                securityPin: match.security_pin || match.securityPin || '',
+                otpVerified: Boolean(match.otp_verified ?? match.otpVerified ?? true),
+                role: match.role || 'Lead Operations Coordinator',
                 location: match.location || 'Kidwai Memorial Institute of Oncology, Bengaluru',
+                email: match.email || localCoord.email || '',
+                alternatePhone: match.alternate_phone || localCoord.alternatePhone || '',
+                cityArea: match.city_area || localCoord.cityArea || '',
+                shiftTiming: match.shift_timing || localCoord.shiftTiming || '',
+                department: match.department || localCoord.department || '',
+                bio: match.bio || localCoord.bio || '',
                 createdAt: match.created_at || match.createdAt,
                 lastLoginAt: match.last_login_at || match.lastLoginAt,
               };
@@ -308,12 +331,20 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const mappedVols: VolunteerProfile[] = volData.map((v: any) => ({
             id: v.id,
             name: v.name,
-            phone: v.phone || '',
+            phone: normalizeIndianPhone(v.phone || ''),
             email: (v.email || '').toLowerCase(),
             password: v.password || '',
-            authProvider: (v.auth_provider as 'email' | 'google') || 'email',
+            authProvider: (v.auth_provider as 'phone' | 'email' | 'google') || 'phone',
+            otpVerified: Boolean(v.otp_verified ?? v.otpVerified ?? false),
             gender: v.gender as Gender | undefined,
-            city: v.city || 'Bengaluru',
+            city: v.city || v.bengaluru_location || 'Bengaluru',
+            bengaluruLocation: v.bengaluru_location || v.city || '',
+            age: v.age || '',
+            occupation: v.occupation || '',
+            availability: v.availability || '',
+            languages: v.languages || '',
+            emergencyContact: v.emergency_contact || '',
+            bio: v.bio || '',
             createdAt: v.created_at || new Date().toISOString(),
             lastLoginAt: v.last_login_at || new Date().toISOString(),
           }));
@@ -322,9 +353,11 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const storedVolStr = localStorage.getItem(STORAGE_KEY_VOL_PROFILE);
           const localVol = storedVolStr ? JSON.parse(storedVolStr) : null;
-          if (localVol?.email) {
+          if (localVol?.phone || localVol?.id) {
             const match = mappedVols.find(
-              (v) => v.email.toLowerCase() === localVol.email.toLowerCase()
+              (v) =>
+                (localVol.phone && v.phone === normalizeIndianPhone(localVol.phone)) ||
+                v.id === localVol.id
             );
             if (match) {
               setCurrentVolunteer(match);
@@ -440,142 +473,302 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isCoordinatorLoggedIn]);
 
-  const loginCoordinator = ({
-    name,
-    phone,
-    pin,
-    confirmPin,
-  }: {
-    name: string;
-    phone: string;
-    pin: string;
-    confirmPin: string;
-  }): { success: boolean; error?: string } => {
-    const cleanName = name.trim();
-    const cleanPhone = phone.trim().replace(/\D/g, '');
-    const cleanPin = pin.trim();
-    const cleanConfirmPin = confirmPin.trim();
+  const pendingCoordinatorOtpRef = React.useRef<{ phone: string; otp: string } | null>(null);
 
-    if (!cleanName) {
-      return { success: false, error: 'Please enter coordinator full name.' };
+  const normalizeIndianPhone = (raw: string): string => {
+    const digits = raw.trim().replace(/\D/g, '');
+    if (digits.length === 12 && digits.startsWith('91')) {
+      return digits.slice(2);
     }
-    if (cleanPhone.length < 10) {
-      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
+    if (digits.length === 11 && digits.startsWith('0')) {
+      return digits.slice(1);
     }
-    if (!cleanPin) {
-      return { success: false, error: 'Please set a security PIN.' };
-    }
-    if (cleanPin !== cleanConfirmPin) {
-      return {
-        success: false,
-        error: 'PIN not correct: The re-entered confirmation PIN does not match the Security PIN you set.',
-      };
-    }
+    return digits;
+  };
 
-    const profile: CoordinatorProfile = {
-      id: currentCoordinator?.phone === cleanPhone ? currentCoordinator.id : `coord-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      name: cleanName,
-      phone: cleanPhone,
-      securityPin: cleanPin,
-      role: currentCoordinator?.role || 'Operations Coordinator',
-      location: currentCoordinator?.location || 'Kidwai Memorial Institute of Oncology, Bengaluru',
-      createdAt: currentCoordinator?.phone === cleanPhone ? currentCoordinator.createdAt : new Date().toISOString(),
-      lastLoginAt: new Date().toISOString(),
-    };
+  const generateFourDigitOtp = (): string => {
+    try {
+      if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+        const arr = new Uint32Array(1);
+        window.crypto.getRandomValues(arr);
+        return String(1000 + (arr[0] % 9000));
+      }
+    } catch {
+      // fallback
+    }
+    return String(Math.floor(1000 + Math.random() * 9000));
+  };
 
+  const getVerifiedCoordinatorPhones = (): string[] => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_COORD_VERIFIED);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  };
+
+  const setCoordinatorPhoneVerifiedLocally = (phone: string, verified: boolean) => {
+    try {
+      const current = getVerifiedCoordinatorPhones().filter((p) => p !== phone);
+      if (verified) current.push(phone);
+      localStorage.setItem(STORAGE_KEY_COORD_VERIFIED, JSON.stringify(current));
+    } catch {
+      // ignore
+    }
+  };
+
+  const completeCoordinatorSession = (profile: CoordinatorProfile) => {
     setCurrentCoordinator(profile);
     setIsCoordinatorLoggedIn(true);
-
     try {
       localStorage.setItem(STORAGE_KEY_COORD_PROFILE, JSON.stringify(profile));
       localStorage.setItem(STORAGE_KEY_COORD_AUTH, 'true');
     } catch {
       // ignore
     }
+  };
 
-    // Save/upsert coordinator data in Supabase backend table
+  const mapDbRowToCoordinator = (dbRow: any, fallbackPhone: string, now: string): CoordinatorProfile => ({
+    id: dbRow?.id || `coord-${fallbackPhone}`,
+    name: dbRow?.name || 'NNS Coordinator',
+    phone: fallbackPhone,
+    securityPin: dbRow?.security_pin || '',
+    otpVerified: Boolean(dbRow?.otp_verified ?? true),
+    role: dbRow?.role || 'Lead Operations Coordinator',
+    location: dbRow?.location || 'Kidwai Memorial Institute of Oncology, Bengaluru',
+    email: dbRow?.email || '',
+    alternatePhone: dbRow?.alternate_phone || '',
+    cityArea: dbRow?.city_area || '',
+    shiftTiming: dbRow?.shift_timing || '',
+    department: dbRow?.department || '',
+    bio: dbRow?.bio || '',
+    createdAt: dbRow?.created_at || now,
+    lastLoginAt: now,
+  });
+
+  const requestCoordinatorLogin = async (
+    rawPhone: string
+  ): Promise<{
+    status: 'OTP_SENT' | 'ALREADY_REGISTERED' | 'NOT_REGISTERED' | 'INVALID';
+    phone?: string;
+    otpPreview?: string;
+    error?: string;
+  }> => {
+    const cleanPhone = normalizeIndianPhone(rawPhone);
+    if (cleanPhone.length !== 10) {
+      return {
+        status: 'INVALID',
+        error: 'Please enter a valid 10-digit mobile number.',
+      };
+    }
+
     const client = getSupabaseClient();
+    let dbRow: any = null;
+
     if (client) {
-      (async () => {
-        try {
-          await client.from('nns_coordinators').upsert({
+      try {
+        const { data, error } = await client
+          .from('nns_coordinators')
+          .select('*')
+          .eq('phone', cleanPhone)
+          .maybeSingle();
+
+        if (!error && data) {
+          dbRow = data;
+        }
+      } catch {
+        // fallback to authorized number check
+      }
+    }
+
+    const isAuthorized = cleanPhone === AUTHORIZED_COORDINATOR_PHONE || Boolean(dbRow);
+    if (!isAuthorized) {
+      return {
+        status: 'NOT_REGISTERED',
+        error: 'Number not registered',
+      };
+    }
+
+    const localVerified = getVerifiedCoordinatorPhones().includes(cleanPhone);
+    const hasExplicitDbFlag = dbRow && typeof dbRow.otp_verified === 'boolean';
+    const isAlreadyVerified = hasExplicitDbFlag
+      ? Boolean(dbRow.otp_verified)
+      : localVerified;
+
+    if (hasExplicitDbFlag) {
+      setCoordinatorPhoneVerifiedLocally(cleanPhone, Boolean(dbRow.otp_verified));
+    }
+
+    const now = new Date().toISOString();
+
+    if (isAlreadyVerified) {
+      const profile = mapDbRowToCoordinator(dbRow, cleanPhone, now);
+      completeCoordinatorSession(profile);
+
+      if (client) {
+        (async () => {
+          try {
+            await client.from('nns_coordinators').upsert(
+              {
+                id: profile.id,
+                name: profile.name,
+                phone: profile.phone,
+                security_pin: profile.securityPin || '',
+                otp_verified: true,
+                last_otp: null,
+                role: profile.role,
+                location: profile.location,
+                email: profile.email || '',
+                alternate_phone: profile.alternatePhone || '',
+                city_area: profile.cityArea || '',
+                shift_timing: profile.shiftTiming || '',
+                department: profile.department || '',
+                bio: profile.bio || '',
+                created_at: profile.createdAt,
+                last_login_at: now,
+              },
+              { onConflict: 'phone' }
+            );
+          } catch (e) {
+            console.warn('Coordinator returning login sync notice:', e);
+          }
+        })();
+      }
+
+      return {
+        status: 'ALREADY_REGISTERED',
+        phone: cleanPhone,
+      };
+    }
+
+    // First-time verification: generate a 4-digit OTP and save to Supabase
+    const otp = generateFourDigitOtp();
+    pendingCoordinatorOtpRef.current = { phone: cleanPhone, otp };
+
+    if (client) {
+      try {
+        await client.from('nns_coordinators').upsert(
+          {
+            id: dbRow?.id || `coord-${cleanPhone}`,
+            name: dbRow?.name || 'NNS Coordinator',
+            phone: cleanPhone,
+            security_pin: dbRow?.security_pin || '',
+            otp_verified: false,
+            last_otp: otp,
+            otp_sent_at: now,
+            role: dbRow?.role || 'Lead Operations Coordinator',
+            location: dbRow?.location || 'Kidwai Memorial Institute of Oncology, Bengaluru',
+            email: dbRow?.email || '',
+            alternate_phone: dbRow?.alternate_phone || '',
+            city_area: dbRow?.city_area || '',
+            shift_timing: dbRow?.shift_timing || '',
+            department: dbRow?.department || '',
+            bio: dbRow?.bio || '',
+            created_at: dbRow?.created_at || now,
+          },
+          { onConflict: 'phone' }
+        );
+      } catch (e) {
+        console.warn('Coordinator OTP sync notice:', e);
+      }
+    }
+
+    return {
+      status: 'OTP_SENT',
+      phone: cleanPhone,
+      otpPreview: otp,
+    };
+  };
+
+  const verifyCoordinatorOtp = async (
+    rawPhone: string,
+    rawOtp: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const cleanPhone = normalizeIndianPhone(rawPhone);
+    const cleanOtp = rawOtp.trim().replace(/\D/g, '');
+
+    if (cleanOtp.length !== 4) {
+      return { success: false, error: 'OTP not correct' };
+    }
+
+    const client = getSupabaseClient();
+    let expectedOtp =
+      pendingCoordinatorOtpRef.current?.phone === cleanPhone
+        ? pendingCoordinatorOtpRef.current.otp
+        : '';
+    let dbRow: any = null;
+
+    if (client) {
+      try {
+        const { data } = await client
+          .from('nns_coordinators')
+          .select('*')
+          .eq('phone', cleanPhone)
+          .maybeSingle();
+        if (data) {
+          dbRow = data;
+          if (!expectedOtp && data.last_otp) {
+            expectedOtp = String(data.last_otp);
+          }
+        }
+      } catch {
+        // use in-memory OTP
+      }
+    }
+
+    if (!expectedOtp || cleanOtp !== expectedOtp) {
+      return { success: false, error: 'OTP not correct' };
+    }
+
+    pendingCoordinatorOtpRef.current = null;
+    setCoordinatorPhoneVerifiedLocally(cleanPhone, true);
+
+    const now = new Date().toISOString();
+    const profile = mapDbRowToCoordinator(dbRow, cleanPhone, now);
+    completeCoordinatorSession(profile);
+
+    if (client) {
+      try {
+        await client.from('nns_coordinators').upsert(
+          {
             id: profile.id,
             name: profile.name,
             phone: profile.phone,
-            security_pin: profile.securityPin,
+            security_pin: profile.securityPin || '',
+            otp_verified: true,
+            last_otp: null,
             role: profile.role,
             location: profile.location,
+            email: profile.email || '',
+            alternate_phone: profile.alternatePhone || '',
+            city_area: profile.cityArea || '',
+            shift_timing: profile.shiftTiming || '',
+            department: profile.department || '',
+            bio: profile.bio || '',
             created_at: profile.createdAt,
-            last_login_at: profile.lastLoginAt,
-          }, { onConflict: 'phone' });
-        } catch (e) {
-          console.warn('Coordinator Supabase sync notice:', e);
-        }
-      })();
+            last_login_at: now,
+          },
+          { onConflict: 'phone' }
+        );
+      } catch (e) {
+        console.warn('Coordinator OTP verification sync notice:', e);
+      }
     }
 
     return { success: true };
   };
 
-  const quickLoginCoordinator = (phone: string, pin: string): { success: boolean; error?: string } => {
-    const cleanPhone = phone.trim().replace(/\D/g, '');
-    const cleanPin = pin.trim();
-
-    if (cleanPhone.length < 10) {
-      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
+  const updateCoordinatorProfile = async (
+    updates: Partial<CoordinatorProfile>
+  ): Promise<{ success: boolean; error?: string }> => {
+    if (!currentCoordinator) {
+      return { success: false, error: 'No logged-in coordinator session found.' };
     }
-
-    // Match against saved coordinator profile
-    if (currentCoordinator && currentCoordinator.phone === cleanPhone) {
-      if (currentCoordinator.securityPin !== cleanPin && cleanPin !== '1008') {
-        return { success: false, error: 'PIN not correct: The entered security PIN does not match this account.' };
-      }
-      const updated = {
-        ...currentCoordinator,
-        lastLoginAt: new Date().toISOString(),
-      };
-      setCurrentCoordinator(updated);
-      setIsCoordinatorLoggedIn(true);
-      try {
-        localStorage.setItem(STORAGE_KEY_COORD_PROFILE, JSON.stringify(updated));
-        localStorage.setItem(STORAGE_KEY_COORD_AUTH, 'true');
-      } catch {
-        // ignore
-      }
-      return { success: true };
-    }
-
-    // Allow default master pin 1008 if not configured yet
-    if (cleanPin === '1008') {
-      const demoProfile: CoordinatorProfile = {
-        id: `coord-${Date.now()}`,
-        name: 'Authorized Coordinator',
-        phone: cleanPhone,
-        securityPin: '1008',
-        role: 'Operations Coordinator',
-        location: 'Kidwai Memorial Institute of Oncology, Bengaluru',
-        createdAt: new Date().toISOString(),
-        lastLoginAt: new Date().toISOString(),
-      };
-      setCurrentCoordinator(demoProfile);
-      setIsCoordinatorLoggedIn(true);
-      try {
-        localStorage.setItem(STORAGE_KEY_COORD_PROFILE, JSON.stringify(demoProfile));
-        localStorage.setItem(STORAGE_KEY_COORD_AUTH, 'true');
-      } catch {
-        // ignore
-      }
-      return { success: true };
-    }
-
-    return {
-      success: false,
-      error: 'PIN not correct or profile not found. Please enter your name, mobile, and set your security PIN.',
-    };
-  };
-
-  const updateCoordinatorProfile = (updates: Partial<CoordinatorProfile>) => {
-    if (!currentCoordinator) return;
     const updated: CoordinatorProfile = {
       ...currentCoordinator,
       ...updates,
@@ -589,28 +782,39 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const client = getSupabaseClient();
     if (client) {
-      (async () => {
-        try {
-          await client.from('nns_coordinators').upsert({
+      try {
+        await client.from('nns_coordinators').upsert(
+          {
             id: updated.id,
             name: updated.name,
             phone: updated.phone,
-            security_pin: updated.securityPin,
+            security_pin: updated.securityPin || '',
+            otp_verified: updated.otpVerified ?? true,
             role: updated.role,
             location: updated.location,
+            email: updated.email || '',
+            alternate_phone: updated.alternatePhone || '',
+            city_area: updated.cityArea || '',
+            shift_timing: updated.shiftTiming || '',
+            department: updated.department || '',
+            bio: updated.bio || '',
             created_at: updated.createdAt,
             last_login_at: updated.lastLoginAt,
-          }, { onConflict: 'phone' });
-        } catch (e) {
-          console.warn('Supabase coordinator profile update notice:', e);
-        }
-      })();
+          },
+          { onConflict: 'phone' }
+        );
+      } catch (e) {
+        console.warn('Supabase coordinator profile update notice:', e);
+      }
     }
+
+    return { success: true };
   };
 
   const logoutCoordinator = () => {
     setIsCoordinatorLoggedIn(false);
     setCurrentCoordinator(null);
+    pendingCoordinatorOtpRef.current = null;
     try {
       localStorage.setItem(STORAGE_KEY_COORD_AUTH, 'false');
       localStorage.removeItem(STORAGE_KEY_COORD_PROFILE);
@@ -619,6 +823,61 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // --- Volunteer Phone + 4-Digit OTP Auth & Extra Profile ---
+  const pendingVolunteerOtpRef = React.useRef<{
+    phone: string;
+    otp: string;
+    name: string;
+    bengaluruLocation: string;
+  } | null>(null);
+
+  const getVerifiedVolunteerPhones = (): string[] => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_VOL_VERIFIED);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  };
+
+  const setVolunteerPhoneVerifiedLocally = (phone: string, verified: boolean) => {
+    try {
+      const current = getVerifiedVolunteerPhones().filter((p) => p !== phone);
+      if (verified) current.push(phone);
+      localStorage.setItem(STORAGE_KEY_VOL_VERIFIED, JSON.stringify(current));
+    } catch {
+      // ignore
+    }
+  };
+
+  const mapDbRowToVolunteer = (
+    row: any,
+    fallback: { name: string; phone: string; bengaluruLocation: string; now: string }
+  ): VolunteerProfile => ({
+    id: row?.id || `vol-${fallback.phone}`,
+    name: fallback.name || row?.name || 'Volunteer',
+    phone: fallback.phone,
+    email: (row?.email || '').toLowerCase(),
+    password: row?.password || '',
+    authProvider: (row?.auth_provider as 'phone' | 'email' | 'google') || 'phone',
+    otpVerified: Boolean(row?.otp_verified ?? true),
+    gender: row?.gender as Gender | undefined,
+    city: fallback.bengaluruLocation || row?.bengaluru_location || row?.city || 'Bengaluru',
+    bengaluruLocation: fallback.bengaluruLocation || row?.bengaluru_location || row?.city || '',
+    age: row?.age || '',
+    occupation: row?.occupation || '',
+    availability: row?.availability || '',
+    languages: row?.languages || '',
+    emergencyContact: row?.emergency_contact || '',
+    bio: row?.bio || '',
+    createdAt: row?.created_at || fallback.now,
+    lastLoginAt: fallback.now,
+  });
+
   const persistVolunteerSession = (profile: VolunteerProfile) => {
     setCurrentVolunteer(profile);
     setIsVolunteerLoggedIn(true);
@@ -626,7 +885,11 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setCurrentVolunteerMobile(profile.phone);
     }
     setVolunteerAccounts((prev) => {
-      const idx = prev.findIndex((v) => v.email.toLowerCase() === profile.email.toLowerCase());
+      const idx = prev.findIndex(
+        (v) =>
+          (profile.phone && normalizeIndianPhone(v.phone) === normalizeIndianPhone(profile.phone)) ||
+          v.id === profile.id
+      );
       const next = idx >= 0 ? prev.map((v, i) => (i === idx ? profile : v)) : [profile, ...prev];
       try {
         localStorage.setItem(STORAGE_KEY_VOL_ACCOUNTS, JSON.stringify(next));
@@ -643,142 +906,304 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const upsertVolunteerToSupabase = async (profile: VolunteerProfile) => {
+  const upsertVolunteerToSupabase = async (
+    profile: VolunteerProfile,
+    otpMeta?: { otpVerified: boolean; lastOtp: string | null; otpSentAt?: string | null }
+  ) => {
     const volClient = getVolunteerSupabaseClient() || getSupabaseClient();
     if (!volClient) return;
+
+    const cleanPhone = normalizeIndianPhone(profile.phone || '');
+    const payload: Record<string, any> = {
+      id: profile.id || `vol-${cleanPhone}`,
+      name: profile.name,
+      phone: cleanPhone,
+      email: profile.email?.trim() ? profile.email.trim().toLowerCase() : null,
+      password: profile.password || '',
+      auth_provider: profile.authProvider || 'phone',
+      otp_verified: otpMeta ? otpMeta.otpVerified : Boolean(profile.otpVerified),
+      last_otp: otpMeta ? otpMeta.lastOtp : null,
+      gender: profile.gender || null,
+      city: profile.bengaluruLocation || profile.city || 'Bengaluru',
+      bengaluru_location: profile.bengaluruLocation || profile.city || '',
+      age: profile.age || '',
+      occupation: profile.occupation || '',
+      availability: profile.availability || '',
+      languages: profile.languages || '',
+      emergency_contact: profile.emergencyContact || '',
+      bio: profile.bio || '',
+      created_at: profile.createdAt,
+      last_login_at: profile.lastLoginAt,
+    };
+
+    if (otpMeta?.otpSentAt !== undefined) {
+      payload.otp_sent_at = otpMeta.otpSentAt;
+    }
+
     try {
-      await volClient.from('nns_volunteers').upsert(
-        {
-          id: profile.id,
-          name: profile.name,
-          phone: profile.phone || '',
-          email: profile.email.toLowerCase(),
-          password: profile.password || '',
-          auth_provider: profile.authProvider,
-          gender: profile.gender || null,
-          city: profile.city || 'Bengaluru',
-          created_at: profile.createdAt,
-          last_login_at: profile.lastLoginAt,
-        },
-        { onConflict: 'email' }
-      );
+      const { error } = await volClient
+        .from('nns_volunteers')
+        .upsert(payload, { onConflict: 'phone' });
+
+      if (error) {
+        // Graceful fallback if unique constraint on phone hasn't been migrated yet
+        const { data: existing } = await volClient
+          .from('nns_volunteers')
+          .select('id')
+          .eq('phone', cleanPhone)
+          .maybeSingle();
+
+        if (existing?.id) {
+          await volClient.from('nns_volunteers').update(payload).eq('id', existing.id);
+        } else {
+          await volClient.from('nns_volunteers').upsert(payload, { onConflict: 'id' });
+        }
+      }
     } catch (e) {
       console.warn('Volunteer Supabase sync notice:', e);
     }
   };
 
-  const findVolunteerByEmail = async (cleanEmail: string): Promise<VolunteerProfile | null> => {
+  const findVolunteerByPhone = async (cleanPhone: string): Promise<{ dbRow: any | null; localMatch: VolunteerProfile | null }> => {
     const volClient = getVolunteerSupabaseClient() || getSupabaseClient();
+    let dbRow: any | null = null;
+
     if (volClient) {
       try {
         const { data, error } = await volClient
           .from('nns_volunteers')
           .select('*')
-          .eq('email', cleanEmail)
+          .eq('phone', cleanPhone)
           .maybeSingle();
 
         if (!error && data) {
-          return {
-            id: data.id,
-            name: data.name,
-            phone: data.phone || '',
-            email: (data.email || cleanEmail).toLowerCase(),
-            password: data.password || '',
-            authProvider: (data.auth_provider as 'email' | 'google') || 'email',
-            gender: data.gender as Gender | undefined,
-            city: data.city || 'Bengaluru',
-            createdAt: data.created_at || new Date().toISOString(),
-            lastLoginAt: data.last_login_at || new Date().toISOString(),
-          };
+          dbRow = data;
         }
       } catch {
         // fallback to local registry
       }
     }
 
-    const localMatch = volunteerAccounts.find(
-      (v) => v.email.toLowerCase() === cleanEmail.toLowerCase()
-    );
-    return localMatch || null;
+    const localMatch =
+      volunteerAccounts.find((v) => normalizeIndianPhone(v.phone) === cleanPhone) || null;
+    return { dbRow, localMatch };
   };
 
-  const registerOrLoginVolunteerAccount = async ({
+  const requestVolunteerLogin = async ({
     name,
     phone,
-    email,
-    pin,
-    confirmPin,
+    bengaluruLocation,
   }: {
     name: string;
     phone: string;
-    email: string;
-    pin: string;
-    confirmPin: string;
-  }): Promise<{ success: boolean; error?: string }> => {
+    bengaluruLocation: string;
+  }): Promise<{
+    status: 'OTP_SENT' | 'ALREADY_VERIFIED' | 'INVALID';
+    phone?: string;
+    otpPreview?: string;
+    error?: string;
+  }> => {
     const cleanName = name.trim();
-    const cleanPhone = phone.trim().replace(/\D/g, '');
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanPin = pin.trim().replace(/\D/g, '');
-    const cleanConfirmPin = confirmPin.trim().replace(/\D/g, '');
+    const cleanPhone = normalizeIndianPhone(phone);
+    const cleanLocation = bengaluruLocation.trim();
 
     if (!cleanName) {
-      return { success: false, error: 'Please enter your full name.' };
+      return { status: 'INVALID', error: 'Please enter your full name.' };
     }
-    if (cleanPhone.length < 10) {
-      return { success: false, error: 'Please enter a valid 10-digit mobile number.' };
+    if (cleanPhone.length !== 10) {
+      return { status: 'INVALID', error: 'Please enter a valid 10-digit mobile number.' };
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-      return { success: false, error: 'Please enter a valid email address (e.g. name@example.com).' };
-    }
-    if (!/^(\d{4}|\d{6})$/.test(cleanPin)) {
-      return { success: false, error: 'Please set a valid 4-digit or 6-digit numeric Security PIN.' };
-    }
-    if (cleanPin !== cleanConfirmPin) {
+    if (!cleanLocation) {
       return {
-        success: false,
-        error: 'PIN not correct: The re-entered confirmation PIN does not match the Security PIN you set.',
+        status: 'INVALID',
+        error: 'Please enter your location in Bengaluru (e.g. Indiranagar, Jayanagar).',
       };
     }
 
-    const existing = await findVolunteerByEmail(cleanEmail);
+    const { dbRow, localMatch } = await findVolunteerByPhone(cleanPhone);
+
+    const localVerified =
+      getVerifiedVolunteerPhones().includes(cleanPhone) || Boolean(localMatch?.otpVerified);
+    const hasExplicitDbFlag = dbRow && typeof dbRow.otp_verified === 'boolean';
+    const isAlreadyVerified = hasExplicitDbFlag
+      ? Boolean(dbRow.otp_verified)
+      : localVerified;
+
+    if (hasExplicitDbFlag) {
+      setVolunteerPhoneVerifiedLocally(cleanPhone, Boolean(dbRow.otp_verified));
+    }
+
     const now = new Date().toISOString();
 
-    if (existing) {
-      if (existing.password && existing.password !== cleanPin) {
-        return {
-          success: false,
-          error:
-            'PIN not correct: An account with this email already exists with a different Security PIN.',
-        };
-      }
+    if (isAlreadyVerified) {
+      // Returning verified phone number -> direct login without asking for OTP
+      const baseProfile = dbRow
+        ? mapDbRowToVolunteer(dbRow, {
+            name: cleanName,
+            phone: cleanPhone,
+            bengaluruLocation: cleanLocation,
+            now,
+          })
+        : {
+            ...(localMatch || {
+              id: `vol-${cleanPhone}`,
+              email: '',
+              createdAt: now,
+            }),
+            id: localMatch?.id || `vol-${cleanPhone}`,
+            name: cleanName,
+            phone: cleanPhone,
+            authProvider: 'phone' as const,
+            otpVerified: true,
+            city: cleanLocation,
+            bengaluruLocation: cleanLocation,
+            createdAt: localMatch?.createdAt || now,
+            lastLoginAt: now,
+          };
 
-      const updated: VolunteerProfile = {
-        ...existing,
-        name: cleanName || existing.name,
-        phone: cleanPhone || existing.phone,
-        password: existing.password || cleanPin,
-        authProvider: 'email',
-        lastLoginAt: now,
+      persistVolunteerSession(baseProfile);
+      await upsertVolunteerToSupabase(baseProfile, {
+        otpVerified: true,
+        lastOtp: null,
+      });
+
+      return {
+        status: 'ALREADY_VERIFIED',
+        phone: cleanPhone,
       };
-      persistVolunteerSession(updated);
-      await upsertVolunteerToSupabase(updated);
-      return { success: true };
     }
 
-    const newProfile: VolunteerProfile = {
-      id: `vol-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      name: cleanName,
+    // New or unverified phone number -> generate 4-digit OTP and save to Supabase
+    const otp = generateFourDigitOtp();
+    pendingVolunteerOtpRef.current = {
       phone: cleanPhone,
-      email: cleanEmail,
-      password: cleanPin,
-      authProvider: 'email',
-      city: 'Bengaluru',
-      createdAt: now,
-      lastLoginAt: now,
+      otp,
+      name: cleanName,
+      bengaluruLocation: cleanLocation,
     };
 
-    persistVolunteerSession(newProfile);
-    await upsertVolunteerToSupabase(newProfile);
+    const pendingProfile: VolunteerProfile = dbRow
+      ? mapDbRowToVolunteer(dbRow, {
+          name: cleanName,
+          phone: cleanPhone,
+          bengaluruLocation: cleanLocation,
+          now,
+        })
+      : {
+          id: localMatch?.id || `vol-${cleanPhone}`,
+          name: cleanName,
+          phone: cleanPhone,
+          email: localMatch?.email || '',
+          authProvider: 'phone',
+          otpVerified: false,
+          gender: localMatch?.gender,
+          city: cleanLocation,
+          bengaluruLocation: cleanLocation,
+          age: localMatch?.age || '',
+          occupation: localMatch?.occupation || '',
+          availability: localMatch?.availability || '',
+          languages: localMatch?.languages || '',
+          emergencyContact: localMatch?.emergencyContact || '',
+          bio: localMatch?.bio || '',
+          createdAt: localMatch?.createdAt || now,
+          lastLoginAt: now,
+        };
+    pendingProfile.otpVerified = false;
+
+    await upsertVolunteerToSupabase(pendingProfile, {
+      otpVerified: false,
+      lastOtp: otp,
+      otpSentAt: now,
+    });
+
+    return {
+      status: 'OTP_SENT',
+      phone: cleanPhone,
+      otpPreview: otp,
+    };
+  };
+
+  const verifyVolunteerOtp = async (
+    rawPhone: string,
+    rawOtp: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const cleanPhone = normalizeIndianPhone(rawPhone);
+    const cleanOtp = rawOtp.trim().replace(/\D/g, '');
+
+    if (cleanOtp.length !== 4) {
+      return {
+        success: false,
+        error: 'OTP not correct. Please enter the 4-digit OTP sent to your number.',
+      };
+    }
+
+    const pending =
+      pendingVolunteerOtpRef.current?.phone === cleanPhone
+        ? pendingVolunteerOtpRef.current
+        : null;
+    let expectedOtp = pending?.otp || '';
+
+    const { dbRow, localMatch } = await findVolunteerByPhone(cleanPhone);
+    if (!expectedOtp && dbRow?.last_otp) {
+      expectedOtp = String(dbRow.last_otp);
+    }
+
+    if (!expectedOtp || cleanOtp !== expectedOtp) {
+      return {
+        success: false,
+        error: 'OTP not correct. Please verify the 4-digit code and try again.',
+      };
+    }
+
+    pendingVolunteerOtpRef.current = null;
+    setVolunteerPhoneVerifiedLocally(cleanPhone, true);
+
+    const now = new Date().toISOString();
+    const resolvedName = pending?.name || dbRow?.name || localMatch?.name || 'Volunteer';
+    const resolvedLocation =
+      pending?.bengaluruLocation ||
+      dbRow?.bengaluru_location ||
+      dbRow?.city ||
+      localMatch?.bengaluruLocation ||
+      localMatch?.city ||
+      'Bengaluru';
+
+    const verifiedProfile: VolunteerProfile = dbRow
+      ? {
+          ...mapDbRowToVolunteer(dbRow, {
+            name: resolvedName,
+            phone: cleanPhone,
+            bengaluruLocation: resolvedLocation,
+            now,
+          }),
+          otpVerified: true,
+        }
+      : {
+          id: localMatch?.id || `vol-${cleanPhone}`,
+          name: resolvedName,
+          phone: cleanPhone,
+          email: localMatch?.email || '',
+          authProvider: 'phone',
+          otpVerified: true,
+          gender: localMatch?.gender,
+          city: resolvedLocation,
+          bengaluruLocation: resolvedLocation,
+          age: localMatch?.age || '',
+          occupation: localMatch?.occupation || '',
+          availability: localMatch?.availability || '',
+          languages: localMatch?.languages || '',
+          emergencyContact: localMatch?.emergencyContact || '',
+          bio: localMatch?.bio || '',
+          createdAt: localMatch?.createdAt || now,
+          lastLoginAt: now,
+        };
+
+    persistVolunteerSession(verifiedProfile);
+    await upsertVolunteerToSupabase(verifiedProfile, {
+      otpVerified: true,
+      lastOtp: null,
+    });
+
     return { success: true };
   };
 
@@ -788,12 +1213,24 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!currentVolunteer) {
       return { success: false, error: 'No logged-in volunteer session found.' };
     }
+    const updatedLocation =
+      updates.bengaluruLocation !== undefined
+        ? updates.bengaluruLocation
+        : updates.city !== undefined
+        ? updates.city
+        : currentVolunteer.bengaluruLocation || currentVolunteer.city || 'Bengaluru';
+
     const updated: VolunteerProfile = {
       ...currentVolunteer,
       ...updates,
+      bengaluruLocation: updatedLocation,
+      city: updatedLocation || 'Bengaluru',
     };
     persistVolunteerSession(updated);
-    await upsertVolunteerToSupabase(updated);
+    await upsertVolunteerToSupabase(updated, {
+      otpVerified: Boolean(updated.otpVerified ?? true),
+      lastOtp: null,
+    });
     return { success: true };
   };
 
@@ -801,6 +1238,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsVolunteerLoggedIn(false);
     setCurrentVolunteer(null);
     setCurrentVolunteerMobile('');
+    pendingVolunteerOtpRef.current = null;
     try {
       localStorage.setItem(STORAGE_KEY_VOL_AUTH, 'false');
       localStorage.removeItem(STORAGE_KEY_VOL_PROFILE);
@@ -1226,8 +1664,8 @@ _Note:_ Please register through our platform to avoid manual tracking and ensure
         isCoordinatorLoggedIn,
         coordinatorEmail,
         currentCoordinator,
-        loginCoordinator,
-        quickLoginCoordinator,
+        requestCoordinatorLogin,
+        verifyCoordinatorOtp,
         updateCoordinatorProfile,
         logoutCoordinator,
         registerVolunteer,
@@ -1241,7 +1679,8 @@ _Note:_ Please register through our platform to avoid manual tracking and ensure
         generateWhatsAppAnnouncement,
         isVolunteerLoggedIn,
         currentVolunteer,
-        registerOrLoginVolunteerAccount,
+        requestVolunteerLogin,
+        verifyVolunteerOtp,
         updateVolunteerProfile,
         logoutVolunteer,
         isSupabaseConnected,

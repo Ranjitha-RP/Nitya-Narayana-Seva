@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, ArrowDownRight, Clock, ShieldCheck, HeartHandshake } from 'lucide-react';
-import volunteerTeamImg from '../../assets/images/nns_volunteers_team_1794315492268.jpg';
 
 export const WhyVolunteerSection: React.FC = () => {
   const [activeItem, setActiveItem] = useState<number>(0);
@@ -105,15 +104,14 @@ export const WhyVolunteerSection: React.FC = () => {
 
         {/* Right Column: Warm Photography */}
         <div className="lg:col-span-5">
-          <div className="relative rounded-3xl sm:rounded-[2.5rem] overflow-hidden shadow-2xl aspect-4/5 max-h-[580px] w-full border border-[#45382F]/10">
+          <div className="relative rounded-3xl sm:rounded-[2.5rem] overflow-hidden shadow-2xl aspect-4/3 w-full border border-[#45382F]/10">
             <img
-              src={volunteerTeamImg}
-              alt="NNS Volunteer Team smiling at Kidwai Memorial Institute of Oncology, Bengaluru"
-              className="w-full h-full object-cover object-center"
-              referrerPolicy="no-referrer"
+              src="/assets/aistudio/image_add0d6bb.png"
+              alt="NNS Volunteer Team at Kidwai Seva Camp, Bengaluru"
+              className="w-full h-full object-cover object-top"
             />
             {/* Soft gradient bottom overlay with quote */}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#2D241E]/90 via-[#2D241E]/30 to-transparent flex flex-col justify-end p-8 text-white">
+            <div className="absolute inset-0 bg-gradient-to-t from-[#2D241E]/95 via-[#2D241E]/35 to-transparent flex flex-col justify-end p-6 sm:p-8 text-white">
               <span className="text-xs font-semibold uppercase tracking-widest text-[#C49A45] mb-2">
                 "A Little Help. A Lot of Humanity."
               </span>

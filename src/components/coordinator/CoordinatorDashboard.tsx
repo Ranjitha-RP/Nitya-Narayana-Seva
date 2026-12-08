@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSeva } from '../../context/SevaContext';
 import { VolunteerRequirement, Gender, AttendanceStatus } from '../../types';
 import {
@@ -29,9 +29,9 @@ import {
   UserCheck,
   User,
   Phone,
-  KeyRound,
-  Eye,
-  EyeOff,
+  Mail,
+  Briefcase,
+  FileText,
   Save,
 } from 'lucide-react';
 
@@ -71,44 +71,103 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
 
   // Coordinator Profile State & Handlers
   const [profileNameInput, setProfileNameInput] = useState(currentCoordinator?.name || '');
+  const [coordRoleInput, setCoordRoleInput] = useState(
+    currentCoordinator?.role || 'Lead Operations Coordinator'
+  );
+  const [coordEmailInput, setCoordEmailInput] = useState(currentCoordinator?.email || '');
+  const [coordAltPhoneInput, setCoordAltPhoneInput] = useState(
+    currentCoordinator?.alternatePhone || ''
+  );
+  const [coordCityAreaInput, setCoordCityAreaInput] = useState(currentCoordinator?.cityArea || '');
+  const [coordShiftTimingInput, setCoordShiftTimingInput] = useState(
+    currentCoordinator?.shiftTiming || ''
+  );
+  const [coordDepartmentInput, setCoordDepartmentInput] = useState(
+    currentCoordinator?.department || ''
+  );
+  const [coordBioInput, setCoordBioInput] = useState(currentCoordinator?.bio || '');
   const [isEditingName, setIsEditingName] = useState(false);
-  const [showCurrentPin, setShowCurrentPin] = useState(false);
-  const [isChangingPin, setIsChangingPin] = useState(false);
-  const [newPinInput, setNewPinInput] = useState('');
-  const [confirmNewPinInput, setConfirmNewPinInput] = useState('');
-  const [showNewPin, setShowNewPin] = useState(false);
-  const [pinChangeError, setPinChangeError] = useState<string | null>(null);
+  const [isSavingCoordProfile, setIsSavingCoordProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const handleSaveProfileName = () => {
+  useEffect(() => {
+    if (currentCoordinator) {
+      setProfileNameInput(currentCoordinator.name || '');
+      setCoordRoleInput(currentCoordinator.role || 'Lead Operations Coordinator');
+      setCoordEmailInput(currentCoordinator.email || '');
+      setCoordAltPhoneInput(currentCoordinator.alternatePhone || '');
+      setCoordCityAreaInput(currentCoordinator.cityArea || '');
+      setCoordShiftTimingInput(currentCoordinator.shiftTiming || '');
+      setCoordDepartmentInput(currentCoordinator.department || '');
+      setCoordBioInput(currentCoordinator.bio || '');
+    }
+  }, [currentCoordinator]);
+
+  const handleSaveProfileName = async () => {
     if (!profileNameInput.trim()) {
       setProfileNotice({ type: 'error', text: 'Name cannot be empty.' });
       return;
     }
-    updateCoordinatorProfile({ name: profileNameInput.trim() });
+    await updateCoordinatorProfile({ name: profileNameInput.trim() });
     setIsEditingName(false);
     setProfileNotice({ type: 'success', text: 'Coordinator name updated and saved!' });
     setTimeout(() => setProfileNotice(null), 4000);
   };
 
-  const handleSaveNewPin = () => {
-    setPinChangeError(null);
-    if (!newPinInput.trim()) {
-      setPinChangeError('Please enter a new security PIN.');
-      return;
-    }
-    // Strict confirmation match requested by user:
-    if (newPinInput.trim() !== confirmNewPinInput.trim()) {
-      setPinChangeError('PIN not correct: The re-entered confirmation PIN does not match the Security PIN you set.');
+  const handleSaveCoordinatorExtraProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileNotice(null);
+
+    if (!profileNameInput.trim()) {
+      setProfileNotice({ type: 'error', text: 'Coordinator full name cannot be empty.' });
       return;
     }
 
-    updateCoordinatorProfile({ securityPin: newPinInput.trim() });
-    setIsChangingPin(false);
-    setNewPinInput('');
-    setConfirmNewPinInput('');
-    setProfileNotice({ type: 'success', text: 'Security PIN updated successfully!' });
-    setTimeout(() => setProfileNotice(null), 4000);
+    const cleanEmail = coordEmailInput.trim().toLowerCase();
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setProfileNotice({
+        type: 'error',
+        text: 'Please enter a valid email address or leave it blank.',
+      });
+      return;
+    }
+
+    const cleanAltPhone = coordAltPhoneInput.trim().replace(/\D/g, '');
+    if (cleanAltPhone && cleanAltPhone.length < 10) {
+      setProfileNotice({
+        type: 'error',
+        text: 'Alternate phone number must be 10 digits or left blank.',
+      });
+      return;
+    }
+
+    setIsSavingCoordProfile(true);
+    try {
+      const res = await updateCoordinatorProfile({
+        name: profileNameInput.trim(),
+        role: coordRoleInput.trim() || 'Lead Operations Coordinator',
+        email: cleanEmail,
+        alternatePhone: cleanAltPhone,
+        cityArea: coordCityAreaInput.trim(),
+        shiftTiming: coordShiftTimingInput.trim(),
+        department: coordDepartmentInput.trim(),
+        bio: coordBioInput.trim(),
+      });
+      if (res.success) {
+        setProfileNotice({
+          type: 'success',
+          text: 'Coordinator profile and extra details saved for future use!',
+        });
+        setTimeout(() => setProfileNotice(null), 4000);
+      } else {
+        setProfileNotice({
+          type: 'error',
+          text: res.error || 'Could not update coordinator profile.',
+        });
+      }
+    } finally {
+      setIsSavingCoordProfile(false);
+    }
   };
 
   // Form state for Create Requirement
@@ -1558,38 +1617,23 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                   <p className="text-[11px] text-[#45382F]/60">Used for coordinator login & WhatsApp alerts</p>
                 </div>
 
-                {/* Security PIN Display */}
+                {/* OTP Verification Status */}
                 <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/10 space-y-1">
                   <div className="flex items-center justify-between text-[#45382F]/60">
                     <span className="font-semibold uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                      <KeyRound className="w-3.5 h-3.5 text-[#C49A45]" />
-                      <span>Security PIN</span>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#819B82]" />
+                      <span>OTP Verification</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowCurrentPin(!showCurrentPin)}
-                      className="text-[#C49A45] hover:text-[#A57F32] flex items-center gap-1 text-[11px] font-medium cursor-pointer"
-                    >
-                      {showCurrentPin ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      <span>{showCurrentPin ? 'Hide PIN' : 'View PIN'}</span>
-                    </button>
+                    <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-medium">
+                      Already Registered
+                    </span>
                   </div>
-                  <p className="font-mono text-sm font-bold text-[#45382F] tracking-widest pt-1">
-                    {showCurrentPin
-                      ? currentCoordinator?.securityPin || '1008'
-                      : '••••••••'}
+                  <p className="font-semibold text-xs text-[#45382F] pt-1">
+                    4-Digit Mobile OTP Verified
                   </p>
-                  <div className="pt-1">
-                    <button
-                      onClick={() => {
-                        setIsChangingPin(!isChangingPin);
-                        setPinChangeError(null);
-                      }}
-                      className="text-[11px] font-semibold text-[#C49A45] hover:underline cursor-pointer"
-                    >
-                      {isChangingPin ? 'Cancel PIN Change' : 'Change Security PIN'}
-                    </button>
-                  </div>
+                  <p className="text-[11px] text-[#45382F]/60">
+                    Future logins with this number skip OTP automatically
+                  </p>
                 </div>
 
                 {/* Service Center */}
@@ -1615,118 +1659,189 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                     </span>
                   </div>
                   <p className="font-mono text-[11px] text-[#45382F] break-all pt-0.5">
-                    ID: {currentCoordinator?.id || 'coord-local'}
+                    ID: {currentCoordinator?.id || 'coord-7676387789'}
                   </p>
                   <p className="text-[10px] text-[#45382F]/60">
                     Last Logged In: {currentCoordinator?.lastLoginAt ? new Date(currentCoordinator.lastLoginAt).toLocaleString() : 'Just now'}
                   </p>
                 </div>
               </div>
+            </div>
 
-              {/* Change Security PIN Sub-form (with mandatory confirmation validation) */}
-              {isChangingPin && (
-                <div className="p-5 rounded-2xl bg-[#F5EEDC] border border-[#C49A45]/30 space-y-4 animate-fadeIn">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="font-bold text-xs uppercase tracking-wider text-[#45382F] flex items-center gap-1.5">
-                        <KeyRound className="w-4 h-4 text-[#C49A45]" />
-                        <span>Update Security PIN</span>
-                      </h3>
-                      <p className="text-[11px] text-[#45382F]/75 mt-0.5">
-                        Enter your new PIN and re-enter it to confirm. Both entries must match.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => setIsChangingPin(false)}
-                      className="p-1 hover:bg-black/5 rounded-lg text-[#45382F]"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
+            {/* Coordinator Extra Info Form Card */}
+            <form
+              onSubmit={handleSaveCoordinatorExtraProfile}
+              className="p-6 sm:p-8 bg-white rounded-3xl border border-[#45382F]/15 shadow-sm space-y-5"
+            >
+              <div className="border-b border-[#45382F]/10 pb-4">
+                <h3 className="font-serif text-lg font-bold text-[#45382F] flex items-center gap-2">
+                  <Briefcase className="w-5 h-5 text-[#C49A45]" />
+                  <span>Coordinator Details &amp; Extra Information</span>
+                </h3>
+                <p className="text-xs text-[#45382F]/70 mt-1">
+                  Enter and save your contact details, Bengaluru area, shift timings, and operational notes for future sessions.
+                </p>
+              </div>
 
-                  {pinChangeError && (
-                    <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span>{pinChangeError}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#45382F] mb-1">
-                        New Security PIN
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showNewPin ? 'text' : 'password'}
-                          value={newPinInput}
-                          onChange={(e) => setNewPinInput(e.target.value)}
-                          placeholder="e.g. 4-digit PIN"
-                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#45382F]/20 text-xs text-[#45382F] focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewPin(!showNewPin)}
-                          className="absolute right-3 top-2.5 text-[#45382F]/40 hover:text-[#45382F]"
-                        >
-                          {showNewPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#45382F] mb-1">
-                        Confirm New PIN (Re-enter)
-                      </label>
-                      <input
-                        type={showNewPin ? 'text' : 'password'}
-                        value={confirmNewPinInput}
-                        onChange={(e) => setConfirmNewPinInput(e.target.value)}
-                        placeholder="Re-enter to confirm"
-                        className={`w-full px-3.5 py-2.5 rounded-xl bg-white border text-xs text-[#45382F] focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] ${
-                          confirmNewPinInput && newPinInput && confirmNewPinInput !== newPinInput
-                            ? 'border-rose-400 bg-rose-50/20'
-                            : confirmNewPinInput && newPinInput && confirmNewPinInput === newPinInput
-                            ? 'border-emerald-500 bg-emerald-50/20'
-                            : 'border-[#45382F]/20'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  {confirmNewPinInput && newPinInput && (
-                    <div className="text-[11px] font-medium">
-                      {confirmNewPinInput === newPinInput ? (
-                        <span className="text-emerald-700 flex items-center gap-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Both PIN entries match!
-                        </span>
-                      ) : (
-                        <span className="text-rose-600 flex items-center gap-1">
-                          <AlertCircle className="w-3.5 h-3.5" /> PINs do not match
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={handleSaveNewPin}
-                      className="px-4 py-2 bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold rounded-xl transition-colors cursor-pointer shadow-xs"
-                    >
-                      Save & Confirm PIN
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsChangingPin(false)}
-                      className="px-4 py-2 bg-white hover:bg-[#FFFDF7] text-[#45382F] text-xs font-semibold rounded-xl transition-colors cursor-pointer border border-[#45382F]/20"
-                    >
-                      Cancel
-                    </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Full Name <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      value={profileNameInput}
+                      onChange={(e) => setProfileNameInput(e.target.value)}
+                      required
+                      placeholder="Coordinator full name"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
                   </div>
                 </div>
-              )}
-            </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Role / Designation
+                  </label>
+                  <div className="relative">
+                    <ShieldCheck className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      value={coordRoleInput}
+                      onChange={(e) => setCoordRoleInput(e.target.value)}
+                      placeholder="e.g. Lead Operations Coordinator"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="email"
+                      value={coordEmailInput}
+                      onChange={(e) => setCoordEmailInput(e.target.value)}
+                      placeholder="coordinator@nityanarayanaseva.org"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Alternate / Emergency Phone
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={coordAltPhoneInput}
+                      onChange={(e) =>
+                        setCoordAltPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="Optional 10-digit backup number"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Bengaluru Area / Base Location
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      value={coordCityAreaInput}
+                      onChange={(e) => setCoordCityAreaInput(e.target.value)}
+                      placeholder="e.g. Jayanagar / Wilson Garden, Bengaluru"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Responsibility Focus / Department
+                  </label>
+                  <select
+                    value={coordDepartmentInput}
+                    onChange={(e) => setCoordDepartmentInput(e.target.value)}
+                    className="w-full px-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                  >
+                    <option value="">Select responsibility focus</option>
+                    <option value="Food Distribution & Gate 2 Operations">
+                      Food Distribution &amp; Gate 2 Operations
+                    </option>
+                    <option value="Volunteer Onboarding & Scheduling">
+                      Volunteer Onboarding &amp; Scheduling
+                    </option>
+                    <option value="Kitchen & Supplies Logistics">
+                      Kitchen &amp; Supplies Logistics
+                    </option>
+                    <option value="Attendance & Seva Pass Verification">
+                      Attendance &amp; Seva Pass Verification
+                    </option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Preferred Desk / Duty Timing
+                  </label>
+                  <div className="relative">
+                    <Clock className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      value={coordShiftTimingInput}
+                      onChange={(e) => setCoordShiftTimingInput(e.target.value)}
+                      placeholder="e.g. 10:30 AM – 02:30 PM Daily"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                  Extra Operational Notes / Bio
+                </label>
+                <div className="relative">
+                  <FileText className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                  <textarea
+                    rows={3}
+                    value={coordBioInput}
+                    onChange={(e) => setCoordBioInput(e.target.value)}
+                    placeholder="Notes about Kidwai Gate 2 coordination, handover points, or special instructions..."
+                    className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={isSavingCoordProfile}
+                  className="px-6 py-3 bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold uppercase tracking-wider rounded-2xl shadow-sm transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {isSavingCoordProfile
+                      ? 'Saving Coordinator Profile...'
+                      : 'Save Coordinator Profile & Extra Info'}
+                  </span>
+                </button>
+              </div>
+            </form>
 
             {/* Coordinator Operational Statistics */}
             <div className="p-6 bg-white rounded-3xl border border-[#45382F]/15 shadow-sm space-y-4">

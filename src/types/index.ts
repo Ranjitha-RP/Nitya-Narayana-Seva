@@ -40,9 +40,16 @@ export interface CoordinatorProfile {
   id: string;
   name: string;
   phone: string;
-  securityPin: string;
+  securityPin?: string;
+  otpVerified?: boolean;
   role: string;
   location: string;
+  email?: string;
+  alternatePhone?: string;
+  cityArea?: string;
+  shiftTiming?: string;
+  department?: string;
+  bio?: string;
   createdAt: string;
   lastLoginAt: string;
 }
@@ -51,11 +58,19 @@ export interface VolunteerProfile {
   id: string;
   name: string;
   phone: string;
-  email: string;
+  email?: string;
   password?: string;
-  authProvider: 'email' | 'google';
+  authProvider: 'phone' | 'email' | 'google';
+  otpVerified?: boolean;
   gender?: Gender;
   city?: string;
+  bengaluruLocation?: string;
+  age?: string;
+  occupation?: string;
+  availability?: string;
+  languages?: string;
+  emergencyContact?: string;
+  bio?: string;
   createdAt: string;
   lastLoginAt: string;
 }

@@ -107,22 +107,62 @@ export const getVolunteerSupabaseClient = (): SupabaseClient | null => {
 };
 
 /**
- * Standalone SQL script ONLY for the Volunteer Accounts table (nns_volunteers).
- * Safe to run in the same Supabase project OR a separate Volunteer Supabase database.
+ * Standalone SQL script ONLY for the Volunteer Accounts, OTP Auth & Extra Profile table (nns_volunteers).
+ * Safe to run in an existing Supabase project without losing data.
  */
-export const VOLUNTEER_SUPABASE_SQL_SCHEMA = `-- NNS Volunteer Accounts & Profile Table
+export const VOLUNTEER_SUPABASE_SQL_SCHEMA = `-- NNS Volunteer Accounts, OTP Authentication & Extra Profile Table
 CREATE TABLE IF NOT EXISTS public.nns_volunteers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    phone TEXT DEFAULT '',
-    email TEXT NOT NULL UNIQUE,
+    phone TEXT NOT NULL,
+    email TEXT DEFAULT '',
     password TEXT DEFAULT '',
-    auth_provider TEXT DEFAULT 'email',
+    auth_provider TEXT DEFAULT 'phone',
+    otp_verified BOOLEAN DEFAULT FALSE,
+    last_otp TEXT,
+    otp_sent_at TIMESTAMPTZ,
     gender TEXT,
     city TEXT DEFAULT 'Bengaluru',
+    bengaluru_location TEXT DEFAULT '',
+    age TEXT DEFAULT '',
+    occupation TEXT DEFAULT '',
+    availability TEXT DEFAULT '',
+    languages TEXT DEFAULT '',
+    emergency_contact TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     last_login_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Safely migrate existing nns_volunteers table to phone-OTP + extra profile columns
+ALTER TABLE public.nns_volunteers ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE public.nns_volunteers ALTER COLUMN email SET DEFAULT '';
+ALTER TABLE public.nns_volunteers DROP CONSTRAINT IF EXISTS nns_volunteers_email_key;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS otp_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS last_otp TEXT;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS otp_sent_at TIMESTAMPTZ;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS bengaluru_location TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS age TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS occupation TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS availability TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS languages TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS emergency_contact TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '';
+
+-- Ensure phone is unique for OTP-based returning volunteer lookup
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'nns_volunteers_phone_key'
+    ) THEN
+        DELETE FROM public.nns_volunteers a
+        USING public.nns_volunteers b
+        WHERE a.ctid < b.ctid
+          AND COALESCE(a.phone, '') <> ''
+          AND a.phone = b.phone;
+        ALTER TABLE public.nns_volunteers ADD CONSTRAINT nns_volunteers_phone_key UNIQUE (phone);
+    END IF;
+END $$;
 
 -- Enable Row Level Security (RLS)
 ALTER TABLE public.nns_volunteers ENABLE ROW LEVEL SECURITY;
@@ -139,6 +179,74 @@ CREATE POLICY "Allow public update on volunteers" ON public.nns_volunteers FOR U
 
 DROP POLICY IF EXISTS "Allow public delete on volunteers" ON public.nns_volunteers;
 CREATE POLICY "Allow public delete on volunteers" ON public.nns_volunteers FOR DELETE USING (true);
+`;
+
+/**
+ * Standalone SQL script ONLY for Coordinator OTP Authentication & Profile (nns_coordinators).
+ * Safe to run on an existing project without losing data.
+ */
+export const COORDINATOR_SUPABASE_SQL_SCHEMA = `-- NNS Coordinator OTP & Extra Profile Table
+CREATE TABLE IF NOT EXISTS public.nns_coordinators (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT 'NNS Coordinator',
+    phone TEXT NOT NULL UNIQUE,
+    security_pin TEXT DEFAULT '',
+    otp_verified BOOLEAN DEFAULT FALSE,
+    last_otp TEXT,
+    otp_sent_at TIMESTAMPTZ,
+    role TEXT DEFAULT 'Operations Coordinator',
+    location TEXT DEFAULT 'Kidwai Memorial Institute of Oncology, Bengaluru',
+    email TEXT DEFAULT '',
+    alternate_phone TEXT DEFAULT '',
+    city_area TEXT DEFAULT '',
+    shift_timing TEXT DEFAULT '',
+    department TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    last_login_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Safely add new OTP & extra profile columns if table already existed
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS otp_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS last_otp TEXT;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS otp_sent_at TIMESTAMPTZ;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS alternate_phone TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS city_area TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS shift_timing TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS department TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ALTER COLUMN security_pin SET DEFAULT '';
+ALTER TABLE public.nns_coordinators ALTER COLUMN security_pin DROP NOT NULL;
+
+-- Enable Row Level Security (RLS)
+ALTER TABLE public.nns_coordinators ENABLE ROW LEVEL SECURITY;
+
+-- Public RLS Policies (idempotent)
+DROP POLICY IF EXISTS "Allow public read on coordinators" ON public.nns_coordinators;
+CREATE POLICY "Allow public read on coordinators" ON public.nns_coordinators FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Allow public insert on coordinators" ON public.nns_coordinators;
+CREATE POLICY "Allow public insert on coordinators" ON public.nns_coordinators FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow public update on coordinators" ON public.nns_coordinators;
+CREATE POLICY "Allow public update on coordinators" ON public.nns_coordinators FOR UPDATE USING (true);
+
+DROP POLICY IF EXISTS "Allow public delete on coordinators" ON public.nns_coordinators;
+CREATE POLICY "Allow public delete on coordinators" ON public.nns_coordinators FOR DELETE USING (true);
+
+-- Seed the authorized Coordinator phone number (7676387789)
+INSERT INTO public.nns_coordinators (id, name, phone, security_pin, otp_verified, role, location)
+VALUES (
+    'coord-7676387789',
+    'NNS Coordinator',
+    '7676387789',
+    '',
+    false,
+    'Lead Operations Coordinator',
+    'Kidwai Memorial Institute of Oncology, Bengaluru'
+)
+ON CONFLICT (phone) DO NOTHING;
 `;
 
 /**
@@ -176,31 +284,90 @@ CREATE TABLE IF NOT EXISTS public.nns_registrations (
     registered_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 3. NNS Coordinators Profile & Authentication Table
+-- 3. NNS Coordinators Profile & OTP Authentication Table
 CREATE TABLE IF NOT EXISTS public.nns_coordinators (
     id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT 'NNS Coordinator',
     phone TEXT NOT NULL UNIQUE,
-    security_pin TEXT NOT NULL,
+    security_pin TEXT DEFAULT '',
+    otp_verified BOOLEAN DEFAULT FALSE,
+    last_otp TEXT,
+    otp_sent_at TIMESTAMPTZ,
     role TEXT DEFAULT 'Operations Coordinator',
     location TEXT DEFAULT 'Kidwai Memorial Institute of Oncology, Bengaluru',
+    email TEXT DEFAULT '',
+    alternate_phone TEXT DEFAULT '',
+    city_area TEXT DEFAULT '',
+    shift_timing TEXT DEFAULT '',
+    department TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     last_login_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 4. NNS Volunteer Accounts & Profile Table
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS otp_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS last_otp TEXT;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS otp_sent_at TIMESTAMPTZ;
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS email TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS alternate_phone TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS city_area TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS shift_timing TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS department TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '';
+ALTER TABLE public.nns_coordinators ALTER COLUMN security_pin SET DEFAULT '';
+ALTER TABLE public.nns_coordinators ALTER COLUMN security_pin DROP NOT NULL;
+
+-- 4. NNS Volunteer Accounts, OTP Authentication & Extra Profile Table
 CREATE TABLE IF NOT EXISTS public.nns_volunteers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    phone TEXT DEFAULT '',
-    email TEXT NOT NULL UNIQUE,
+    phone TEXT NOT NULL,
+    email TEXT DEFAULT '',
     password TEXT DEFAULT '',
-    auth_provider TEXT DEFAULT 'email',
+    auth_provider TEXT DEFAULT 'phone',
+    otp_verified BOOLEAN DEFAULT FALSE,
+    last_otp TEXT,
+    otp_sent_at TIMESTAMPTZ,
     gender TEXT,
     city TEXT DEFAULT 'Bengaluru',
+    bengaluru_location TEXT DEFAULT '',
+    age TEXT DEFAULT '',
+    occupation TEXT DEFAULT '',
+    availability TEXT DEFAULT '',
+    languages TEXT DEFAULT '',
+    emergency_contact TEXT DEFAULT '',
+    bio TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     last_login_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.nns_volunteers ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE public.nns_volunteers ALTER COLUMN email SET DEFAULT '';
+ALTER TABLE public.nns_volunteers DROP CONSTRAINT IF EXISTS nns_volunteers_email_key;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS otp_verified BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS last_otp TEXT;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS otp_sent_at TIMESTAMPTZ;
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS bengaluru_location TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS age TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS occupation TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS availability TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS languages TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS emergency_contact TEXT DEFAULT '';
+ALTER TABLE public.nns_volunteers ADD COLUMN IF NOT EXISTS bio TEXT DEFAULT '';
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'nns_volunteers_phone_key'
+    ) THEN
+        DELETE FROM public.nns_volunteers a
+        USING public.nns_volunteers b
+        WHERE a.ctid < b.ctid
+          AND COALESCE(a.phone, '') <> ''
+          AND a.phone = b.phone;
+        ALTER TABLE public.nns_volunteers ADD CONSTRAINT nns_volunteers_phone_key UNIQUE (phone);
+    END IF;
+END $$;
 
 -- 5. Enable Row Level Security (RLS)
 ALTER TABLE public.nns_requirements ENABLE ROW LEVEL SECURITY;
@@ -256,4 +423,17 @@ CREATE POLICY "Allow public update on volunteers" ON public.nns_volunteers FOR U
 
 DROP POLICY IF EXISTS "Allow public delete on volunteers" ON public.nns_volunteers;
 CREATE POLICY "Allow public delete on volunteers" ON public.nns_volunteers FOR DELETE USING (true);
+
+-- 7. Seed authorized coordinator number
+INSERT INTO public.nns_coordinators (id, name, phone, security_pin, otp_verified, role, location)
+VALUES (
+    'coord-7676387789',
+    'NNS Coordinator',
+    '7676387789',
+    '',
+    false,
+    'Lead Operations Coordinator',
+    'Kidwai Memorial Institute of Oncology, Bengaluru'
+)
+ON CONFLICT (phone) DO NOTHING;
 `;

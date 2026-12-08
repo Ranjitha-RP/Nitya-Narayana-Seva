@@ -3,16 +3,16 @@ import { useSeva } from '../../context/SevaContext';
 import {
   User,
   Phone,
-  Mail,
+  MapPin,
   KeyRound,
-  Eye,
-  EyeOff,
   AlertCircle,
   ArrowRight,
   Heart,
   ShieldCheck,
   CheckCircle2,
   ArrowLeft,
+  MessageSquare,
+  RefreshCw,
 } from 'lucide-react';
 
 interface VolunteerLoginViewProps {
@@ -20,35 +20,56 @@ interface VolunteerLoginViewProps {
   onBackHome?: () => void;
 }
 
+const BENGALURU_AREAS = [
+  'Indiranagar',
+  'Jayanagar',
+  'Koramangala',
+  'Malleshwaram',
+  'Rajajinagar',
+  'Whitefield',
+  'HSR Layout',
+  'BTM Layout',
+  'Basavanagudi',
+  'Banashankari',
+  'JP Nagar',
+  'Hebbal',
+  'Yelahanka',
+  'Marathahalli',
+  'Electronic City',
+  'Sadashivanagar',
+  'Kalyan Nagar',
+  'Vijayanagar',
+  'MG Road / Shivajinagar',
+  'Wilson Garden',
+];
+
 export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
   onLoginSuccess,
   onBackHome,
 }) => {
-  const { registerOrLoginVolunteerAccount } = useSeva();
+  const { requestVolunteerLogin, verifyVolunteerOtp } = useSeva();
 
-  // All inputs strictly start blank every time the login screen opens
+  // All inputs strictly start completely blank every time the login screen opens
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [pin, setPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [showPin, setShowPin] = useState(false);
-  const [showConfirmPin, setShowConfirmPin] = useState(false);
+  const [bengaluruLocation, setBengaluruLocation] = useState('');
+  const [otp, setOtp] = useState('');
+  const [step, setStep] = useState<'details' | 'otp'>('details');
+  const [sentOtpPreview, setSentOtpPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     setName('');
     setPhone('');
-    setEmail('');
-    setPin('');
-    setConfirmPin('');
-    setShowPin(false);
-    setShowConfirmPin(false);
+    setBengaluruLocation('');
+    setOtp('');
+    setStep('details');
+    setSentOtpPreview(null);
     setError(null);
   }, []);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleDetailsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -59,48 +80,93 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
     }
 
     const cleanPhone = phone.trim().replace(/\D/g, '');
-    if (cleanPhone.length < 10) {
+    if (cleanPhone.length !== 10) {
       setError('Please enter a valid 10-digit mobile number.');
       return;
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
-      setError('Please enter a valid email address (e.g. name@example.com).');
-      return;
-    }
-
-    const cleanPin = pin.trim().replace(/\D/g, '');
-    if (!/^(\d{4}|\d{6})$/.test(cleanPin)) {
-      setError('Security PIN must be exactly 4 or 6 digits.');
-      return;
-    }
-
-    const cleanConfirmPin = confirmPin.trim().replace(/\D/g, '');
-    if (cleanPin !== cleanConfirmPin) {
-      setError('PIN not correct: The re-entered confirmation PIN does not match the Security PIN you set.');
+    const cleanLocation = bengaluruLocation.trim();
+    if (!cleanLocation) {
+      setError('Please enter your location in Bengaluru (e.g. Indiranagar, Jayanagar).');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const res = await registerOrLoginVolunteerAccount({
+      const res = await requestVolunteerLogin({
         name: cleanName,
         phone: cleanPhone,
-        email: cleanEmail,
-        pin: cleanPin,
-        confirmPin: cleanConfirmPin,
+        bengaluruLocation: cleanLocation,
       });
 
+      if (res.status === 'INVALID') {
+        setError(res.error || 'Please verify your details and try again.');
+        return;
+      }
+
+      if (res.status === 'ALREADY_VERIFIED') {
+        setName('');
+        setPhone('');
+        setBengaluruLocation('');
+        setOtp('');
+        onLoginSuccess();
+        return;
+      }
+
+      if (res.status === 'OTP_SENT') {
+        setOtp('');
+        setSentOtpPreview(res.otpPreview || null);
+        setStep('otp');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const cleanOtp = otp.trim().replace(/\D/g, '');
+    if (cleanOtp.length !== 4) {
+      setError('OTP not correct. Please enter the 4-digit OTP sent to your number.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await verifyVolunteerOtp(phone, cleanOtp);
       if (res.success) {
         setName('');
         setPhone('');
-        setEmail('');
-        setPin('');
-        setConfirmPin('');
+        setBengaluruLocation('');
+        setOtp('');
+        setSentOtpPreview(null);
         onLoginSuccess();
       } else {
-        setError(res.error || 'Please verify your details and try again.');
+        setError(res.error || 'OTP not correct. Please check the 4-digit OTP and try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    setError(null);
+    setOtp('');
+    setIsSubmitting(true);
+    try {
+      const res = await requestVolunteerLogin({
+        name: name.trim(),
+        phone: phone.trim(),
+        bengaluruLocation: bengaluruLocation.trim(),
+      });
+      if (res.status === 'OTP_SENT') {
+        setSentOtpPreview(res.otpPreview || null);
+      } else if (res.status === 'ALREADY_VERIFIED') {
+        onLoginSuccess();
+      } else if (res.error) {
+        setError(res.error);
       }
     } finally {
       setIsSubmitting(false);
@@ -138,22 +204,22 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
                 Serve with Love. <span className="text-[#C49A45]">Join the Seva.</span>
               </h1>
               <p className="text-sm text-white/80 leading-relaxed">
-                Sign in to explore upcoming food distribution shifts at Kidwai Memorial Institute of Oncology, manage your Seva passes, and keep your volunteer account updated.
+                Verify your mobile number with a quick 4-digit OTP to explore upcoming food distribution shifts at Kidwai Memorial Institute of Oncology and manage your volunteer profile.
               </p>
             </div>
 
             <div className="space-y-3 pt-2 text-xs text-white/85">
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[#819B82] shrink-0 mt-0.5" />
-                <span>Access live daily volunteer slots & instant Seva pass confirmation</span>
+                <span>Fast 4-digit OTP check for new numbers; verified numbers sign in directly</span>
               </div>
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[#819B82] shrink-0 mt-0.5" />
-                <span>Manage your profile, contact number, and attendance history in My Account</span>
+                <span>Register instantly for daily Seva dates and view your Seva Pass</span>
               </div>
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-4 h-4 text-[#819B82] shrink-0 mt-0.5" />
-                <span>Your volunteer profile & Seva passes are securely saved across sessions</span>
+                <span>Save extra profile details in My Account for future Seva visits</span>
               </div>
             </div>
           </div>
@@ -176,19 +242,21 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
           </div>
         </div>
 
-        {/* Right Login / Account Form Card */}
+        {/* Right Login / OTP Verification Form Card */}
         <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-10 border border-[#45382F]/15 shadow-xl">
           <div className="space-y-6">
             <div>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F5EEDC] text-[#C49A45] text-[11px] font-semibold uppercase tracking-wider mb-2">
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Volunteer Sign In</span>
+                <span>{step === 'otp' ? 'Step 2 · 4-Digit OTP Verification' : 'Volunteer Sign In'}</span>
               </div>
               <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#45382F]">
-                Volunteer Login & Profile Access
+                {step === 'otp' ? 'Verify Your Mobile Number' : 'Volunteer Login & Verification'}
               </h2>
               <p className="text-xs text-[#45382F]/70 mt-1">
-                Enter your full name, mobile number, email address, and a 4 or 6-digit Security PIN.
+                {step === 'otp'
+                  ? `Enter the 4-digit OTP sent to +91 ${phone} to complete registration.`
+                  : 'Enter your name, 10-digit mobile number, and your Bengaluru neighbourhood to continue.'}
               </p>
             </div>
 
@@ -200,8 +268,8 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {step === 'details' ? (
+              <form onSubmit={handleDetailsSubmit} className="space-y-4">
                 {/* Full Name */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
@@ -212,10 +280,13 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
                     <input
                       type="text"
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={(e) => {
+                        setName(e.target.value);
+                        setError(null);
+                      }}
                       required
                       autoComplete="off"
-                      placeholder="Enter full name"
+                      placeholder="Enter your full name"
                       className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35"
                     />
                   </div>
@@ -230,131 +301,150 @@ export const VolunteerLoginView: React.FC<VolunteerLoginViewProps> = ({
                     <Phone className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
                     <input
                       type="tel"
+                      inputMode="numeric"
                       value={phone}
-                      onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                      onChange={(e) => {
+                        setPhone(e.target.value.replace(/\D/g, '').slice(0, 10));
+                        setError(null);
+                      }}
                       required
                       maxLength={10}
                       autoComplete="off"
-                      placeholder="10-digit mobile"
+                      placeholder="Enter 10-digit mobile number"
                       className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35"
                     />
                   </div>
-                </div>
-              </div>
-
-              {/* Email Address */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
-                  Email Address <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                    autoComplete="off"
-                    placeholder="name@example.com"
-                    className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35"
-                  />
-                </div>
-              </div>
-
-              {/* Security PIN (4 or 6 digits) */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
-                  Set Security PIN (4 or 6 Digits) <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
-                  <input
-                    type={showPin ? 'text' : 'password'}
-                    inputMode="numeric"
-                    value={pin}
-                    onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    required
-                    maxLength={6}
-                    autoComplete="new-password"
-                    placeholder="Enter 4-digit or 6-digit PIN"
-                    className="w-full pl-11 pr-11 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPin(!showPin)}
-                    className="absolute right-3.5 top-3 text-[#45382F]/40 hover:text-[#45382F] p-1 cursor-pointer"
-                    aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
-                  >
-                    {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-[#45382F]/60 mt-1 pl-1">
-                  Enter exactly 4 or 6 digits to protect your volunteer account.
-                </p>
-              </div>
-
-              {/* Confirm Security PIN (Re-enter) */}
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
-                  Confirm Security PIN (Re-enter) <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
-                  <input
-                    type={showConfirmPin ? 'text' : 'password'}
-                    inputMode="numeric"
-                    value={confirmPin}
-                    onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    required
-                    maxLength={6}
-                    autoComplete="new-password"
-                    placeholder="Re-enter PIN exactly to confirm"
-                    className={`w-full pl-11 pr-11 py-3 rounded-2xl bg-[#FFFDF7] border text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35 ${
-                      confirmPin && pin && confirmPin !== pin
-                        ? 'border-rose-400 bg-rose-50/20'
-                        : confirmPin && pin && confirmPin === pin
-                        ? 'border-emerald-500 bg-emerald-50/20'
-                        : 'border-[#45382F]/20'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPin(!showConfirmPin)}
-                    className="absolute right-3.5 top-3 text-[#45382F]/40 hover:text-[#45382F] p-1 cursor-pointer"
-                    aria-label={showConfirmPin ? 'Hide PIN' : 'Show PIN'}
-                  >
-                    {showConfirmPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  <p className="text-[11px] text-[#45382F]/60 mt-1 pl-1">
+                    New numbers verify with a 4-digit OTP. Previously verified numbers log in directly.
+                  </p>
                 </div>
 
-                {confirmPin && pin && (
-                  <div className="mt-1.5 pl-1 flex items-center gap-1.5 text-[11px]">
-                    {confirmPin === pin ? (
-                      <span className="text-emerald-700 font-medium flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Both PINs match!
-                      </span>
-                    ) : (
-                      <span className="text-rose-600 font-medium flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5" /> PINs do not match
-                      </span>
-                    )}
+                {/* Location in Bengaluru */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Location in Bengaluru <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      list="bengaluru-areas-list"
+                      value={bengaluruLocation}
+                      onChange={(e) => {
+                        setBengaluruLocation(e.target.value);
+                        setError(null);
+                      }}
+                      required
+                      autoComplete="off"
+                      placeholder="e.g. Indiranagar, Jayanagar, Whitefield, Koramangala"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] text-xs focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-[#45382F]/35"
+                    />
+                    <datalist id="bengaluru-areas-list">
+                      {BENGALURU_AREAS.map((area) => (
+                        <option key={area} value={area} />
+                      ))}
+                    </datalist>
                   </div>
-                )}
-              </div>
+                  <p className="text-[11px] text-[#45382F]/60 mt-1 pl-1">
+                    Type or choose the Bengaluru area you are travelling from.
+                  </p>
+                </div>
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
-                >
-                  <span>
-                    {isSubmitting ? 'Verifying Account...' : 'Verify PIN & Enter Volunteer Portal'}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-            </form>
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-3.5 px-5 rounded-2xl bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
+                  >
+                    <span>{isSubmitting ? 'Checking Number...' : 'Continue & Verify Number'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleOtpSubmit} className="space-y-4">
+                {/* OTP Sent Notice */}
+                <div className="p-4 rounded-2xl bg-[#F5EEDC] border border-[#C49A45]/30 text-xs text-[#45382F] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <MessageSquare className="w-4 h-4 text-[#C49A45]" />
+                      <span>4-Digit OTP Sent to +91 {phone}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStep('details');
+                        setOtp('');
+                        setSentOtpPreview(null);
+                        setError(null);
+                      }}
+                      className="text-[11px] font-semibold text-[#C49A45] hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3 h-3" />
+                      <span>Change Details</span>
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-[#45382F]/75">
+                    Volunteer: <strong>{name}</strong> • Location: <strong>{bengaluruLocation}</strong>
+                  </div>
+                  {sentOtpPreview && (
+                    <p className="text-[11px] text-[#45382F]/85 pt-0.5">
+                      Verification Code:{' '}
+                      <span className="font-mono font-bold text-sm text-[#45382F] bg-white px-2.5 py-0.5 rounded-lg border border-[#C49A45]/30 tracking-widest">
+                        {sentOtpPreview}
+                      </span>
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
+                    Enter 4-Digit OTP <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={otp}
+                      onChange={(e) => {
+                        setOtp(e.target.value.replace(/\D/g, '').slice(0, 4));
+                        setError(null);
+                      }}
+                      required
+                      maxLength={4}
+                      autoComplete="one-time-code"
+                      placeholder="Enter 4-digit OTP"
+                      className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/20 text-[#45382F] font-mono text-base font-bold tracking-[0.35em] focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-[#45382F]/35"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] px-1">
+                  <span className="text-[#45382F]/60">Didn&apos;t receive the code?</span>
+                  <button
+                    type="button"
+                    onClick={handleResendOtp}
+                    disabled={isSubmitting}
+                    className="font-semibold text-[#C49A45] hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Resend 4-Digit OTP</span>
+                  </button>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="w-full py-3.5 px-5 rounded-2xl bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
+                  >
+                    <span>{isSubmitting ? 'Verifying OTP...' : 'Verify OTP & Enter Portal'}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </div>

@@ -119,7 +119,9 @@ export const VolunteerDashboard: React.FC<VolunteerDashboardProps> = ({
         <div className="mt-6 pt-6 border-t border-[#45382F]/10 flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-[#45382F]/80">
             {currentVolunteer
-              ? `Signed in as ${currentVolunteer.email}`
+              ? `Signed in as ${currentVolunteer.name} (+91 ${currentVolunteer.phone}) · ${
+                  currentVolunteer.bengaluruLocation || currentVolunteer.city || 'Bengaluru'
+                }`
               : 'Already registered? Check your upcoming schedule or view your Seva Pass.'}
           </div>
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -129,7 +131,7 @@ export const VolunteerDashboard: React.FC<VolunteerDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white hover:bg-[#FFFDF7] text-[#45382F] text-xs font-semibold border border-[#C49A45]/40 shadow-xs transition-colors cursor-pointer"
               >
                 <UserCheck className="w-3.5 h-3.5 text-[#C49A45]" />
-                <span>My Account</span>
+                <span>My Profile &amp; Extra Info</span>
               </button>
             )}
             <button
