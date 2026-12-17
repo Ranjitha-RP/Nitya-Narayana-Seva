@@ -146,7 +146,7 @@ export const VolunteerAccountView: React.FC<VolunteerAccountViewProps> = ({
                   My Volunteer Profile
                 </span>
                 <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#819B82]/30 text-emerald-100 border border-[#819B82]/40">
-                  OTP Verified Mobile
+                  Verified Mobile
                 </span>
               </div>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold text-white">
@@ -482,7 +482,7 @@ export const VolunteerAccountView: React.FC<VolunteerAccountViewProps> = ({
             <div className="p-3.5 bg-[#FFFDF7] rounded-2xl border border-[#45382F]/10 text-xs space-y-2">
               <div className="flex items-center justify-between text-[#45382F]/70">
                 <span>Sign-In Method:</span>
-                <span className="font-semibold text-[#45382F]">Mobile 4-Digit OTP</span>
+                <span className="font-semibold text-[#45382F]">4-Digit Human Code</span>
               </div>
               <div className="flex items-center justify-between text-[#45382F]/70">
                 <span>Direct Re-Login:</span>
@@ -497,7 +497,7 @@ export const VolunteerAccountView: React.FC<VolunteerAccountViewProps> = ({
             </div>
 
             <p className="text-[11px] text-[#45382F]/65 leading-relaxed">
-              Your number <strong>+91 {currentVolunteer.phone}</strong> is verified. Next time you sign in with this same number, you can enter directly without another OTP. Using a different mobile number will verify via OTP.
+              Your number <strong>+91 {currentVolunteer.phone}</strong> is verified. Next time you sign in with this same number, you can enter directly without another code check. Using a different mobile number will ask for a 4-digit human verification code.
             </p>
           </div>
 

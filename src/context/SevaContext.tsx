@@ -29,12 +29,12 @@ interface SevaContextType {
   requestCoordinatorLogin: (phone: string) => Promise<{
     status: 'OTP_SENT' | 'ALREADY_REGISTERED' | 'NOT_REGISTERED' | 'INVALID';
     phone?: string;
-    otpPreview?: string;
+    codePreview?: string;
     error?: string;
   }>;
   verifyCoordinatorOtp: (
     phone: string,
-    otp: string
+    code: string
   ) => Promise<{ success: boolean; error?: string }>;
   updateCoordinatorProfile: (
     updates: Partial<CoordinatorProfile>
@@ -74,12 +74,12 @@ interface SevaContextType {
   }) => Promise<{
     status: 'OTP_SENT' | 'ALREADY_VERIFIED' | 'INVALID';
     phone?: string;
-    otpPreview?: string;
+    codePreview?: string;
     error?: string;
   }>;
   verifyVolunteerOtp: (
     phone: string,
-    otp: string
+    code: string
   ) => Promise<{ success: boolean; error?: string }>;
   updateVolunteerProfile: (
     updates: Partial<VolunteerProfile>
@@ -473,7 +473,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [isCoordinatorLoggedIn]);
 
-  const pendingCoordinatorOtpRef = React.useRef<{ phone: string; otp: string } | null>(null);
+  const pendingCoordinatorCodeRef = React.useRef<{ phone: string; code: string } | null>(null);
 
   const normalizeIndianPhone = (raw: string): string => {
     const digits = raw.trim().replace(/\D/g, '');
@@ -486,7 +486,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return digits;
   };
 
-  const generateFourDigitOtp = (): string => {
+  const generateFourDigitCode = (): string => {
     try {
       if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
         const arr = new Uint32Array(1);
@@ -556,7 +556,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ): Promise<{
     status: 'OTP_SENT' | 'ALREADY_REGISTERED' | 'NOT_REGISTERED' | 'INVALID';
     phone?: string;
-    otpPreview?: string;
+    codePreview?: string;
     error?: string;
   }> => {
     const cleanPhone = normalizeIndianPhone(rawPhone);
@@ -646,9 +646,9 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // First-time verification: generate a 4-digit OTP and save to Supabase
-    const otp = generateFourDigitOtp();
-    pendingCoordinatorOtpRef.current = { phone: cleanPhone, otp };
+    // First-time human verification: generate 4-digit code to display on screen
+    const code = generateFourDigitCode();
+    pendingCoordinatorCodeRef.current = { phone: cleanPhone, code };
 
     if (client) {
       try {
@@ -659,7 +659,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
             phone: cleanPhone,
             security_pin: dbRow?.security_pin || '',
             otp_verified: false,
-            last_otp: otp,
+            last_otp: code,
             otp_sent_at: now,
             role: dbRow?.role || 'Lead Operations Coordinator',
             location: dbRow?.location || 'Kidwai Memorial Institute of Oncology, Bengaluru',
@@ -674,32 +674,32 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           { onConflict: 'phone' }
         );
       } catch (e) {
-        console.warn('Coordinator OTP sync notice:', e);
+        console.warn('Coordinator verification code sync notice:', e);
       }
     }
 
     return {
       status: 'OTP_SENT',
       phone: cleanPhone,
-      otpPreview: otp,
+      codePreview: code,
     };
   };
 
   const verifyCoordinatorOtp = async (
     rawPhone: string,
-    rawOtp: string
+    rawCode: string
   ): Promise<{ success: boolean; error?: string }> => {
     const cleanPhone = normalizeIndianPhone(rawPhone);
-    const cleanOtp = rawOtp.trim().replace(/\D/g, '');
+    const cleanCode = rawCode.trim().replace(/\D/g, '');
 
-    if (cleanOtp.length !== 4) {
-      return { success: false, error: 'OTP not correct' };
+    if (cleanCode.length !== 4) {
+      return { success: false, error: 'Code not correct. Please enter the 4-digit code shown above.' };
     }
 
     const client = getSupabaseClient();
-    let expectedOtp =
-      pendingCoordinatorOtpRef.current?.phone === cleanPhone
-        ? pendingCoordinatorOtpRef.current.otp
+    let expectedCode =
+      pendingCoordinatorCodeRef.current?.phone === cleanPhone
+        ? pendingCoordinatorCodeRef.current.code
         : '';
     let dbRow: any = null;
 
@@ -712,20 +712,20 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .maybeSingle();
         if (data) {
           dbRow = data;
-          if (!expectedOtp && data.last_otp) {
-            expectedOtp = String(data.last_otp);
+          if (!expectedCode && data.last_otp) {
+            expectedCode = String(data.last_otp);
           }
         }
       } catch {
-        // use in-memory OTP
+        // use in-memory code
       }
     }
 
-    if (!expectedOtp || cleanOtp !== expectedOtp) {
-      return { success: false, error: 'OTP not correct' };
+    if (!expectedCode || cleanCode !== expectedCode) {
+      return { success: false, error: 'Code not correct. Please enter the exact 4-digit code shown above.' };
     }
 
-    pendingCoordinatorOtpRef.current = null;
+    pendingCoordinatorCodeRef.current = null;
     setCoordinatorPhoneVerifiedLocally(cleanPhone, true);
 
     const now = new Date().toISOString();
@@ -756,7 +756,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
           { onConflict: 'phone' }
         );
       } catch (e) {
-        console.warn('Coordinator OTP verification sync notice:', e);
+        console.warn('Coordinator verification sync notice:', e);
       }
     }
 
@@ -814,7 +814,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logoutCoordinator = () => {
     setIsCoordinatorLoggedIn(false);
     setCurrentCoordinator(null);
-    pendingCoordinatorOtpRef.current = null;
+    pendingCoordinatorCodeRef.current = null;
     try {
       localStorage.setItem(STORAGE_KEY_COORD_AUTH, 'false');
       localStorage.removeItem(STORAGE_KEY_COORD_PROFILE);
@@ -823,10 +823,10 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // --- Volunteer Phone + 4-Digit OTP Auth & Extra Profile ---
-  const pendingVolunteerOtpRef = React.useRef<{
+  // --- Volunteer Phone + 4-Digit Human Verification Code & Extra Profile ---
+  const pendingVolunteerContextRef = React.useRef<{
     phone: string;
-    otp: string;
+    code: string;
     name: string;
     bengaluruLocation: string;
   } | null>(null);
@@ -1000,7 +1000,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }): Promise<{
     status: 'OTP_SENT' | 'ALREADY_VERIFIED' | 'INVALID';
     phone?: string;
-    otpPreview?: string;
+    codePreview?: string;
     error?: string;
   }> => {
     const cleanName = name.trim();
@@ -1036,7 +1036,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const now = new Date().toISOString();
 
     if (isAlreadyVerified) {
-      // Returning verified phone number -> direct login without asking for OTP
+      // Returning verified phone number -> direct login without asking for code
       const baseProfile = dbRow
         ? mapDbRowToVolunteer(dbRow, {
             name: cleanName,
@@ -1073,11 +1073,11 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    // New or unverified phone number -> generate 4-digit OTP and save to Supabase
-    const otp = generateFourDigitOtp();
-    pendingVolunteerOtpRef.current = {
+    // New or unverified phone number -> generate 4-digit human verification code and show on screen
+    const code = generateFourDigitCode();
+    pendingVolunteerContextRef.current = {
       phone: cleanPhone,
-      otp,
+      code,
       name: cleanName,
       bengaluruLocation: cleanLocation,
     };
@@ -1112,50 +1112,50 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     await upsertVolunteerToSupabase(pendingProfile, {
       otpVerified: false,
-      lastOtp: otp,
+      lastOtp: code,
       otpSentAt: now,
     });
 
     return {
       status: 'OTP_SENT',
       phone: cleanPhone,
-      otpPreview: otp,
+      codePreview: code,
     };
   };
 
   const verifyVolunteerOtp = async (
     rawPhone: string,
-    rawOtp: string
+    rawCode: string
   ): Promise<{ success: boolean; error?: string }> => {
     const cleanPhone = normalizeIndianPhone(rawPhone);
-    const cleanOtp = rawOtp.trim().replace(/\D/g, '');
+    const cleanCode = rawCode.trim().replace(/\D/g, '');
 
-    if (cleanOtp.length !== 4) {
+    if (cleanCode.length !== 4) {
       return {
         success: false,
-        error: 'OTP not correct. Please enter the 4-digit OTP sent to your number.',
+        error: 'Code not correct. Please enter the 4-digit code shown above to prove you are a human.',
       };
     }
 
     const pending =
-      pendingVolunteerOtpRef.current?.phone === cleanPhone
-        ? pendingVolunteerOtpRef.current
+      pendingVolunteerContextRef.current?.phone === cleanPhone
+        ? pendingVolunteerContextRef.current
         : null;
-    let expectedOtp = pending?.otp || '';
+    let expectedCode = pending?.code || '';
 
     const { dbRow, localMatch } = await findVolunteerByPhone(cleanPhone);
-    if (!expectedOtp && dbRow?.last_otp) {
-      expectedOtp = String(dbRow.last_otp);
+    if (!expectedCode && dbRow?.last_otp) {
+      expectedCode = String(dbRow.last_otp);
     }
 
-    if (!expectedOtp || cleanOtp !== expectedOtp) {
+    if (!expectedCode || cleanCode !== expectedCode) {
       return {
         success: false,
-        error: 'OTP not correct. Please verify the 4-digit code and try again.',
+        error: 'Code not correct. Please enter the exact 4-digit code shown above and try again.',
       };
     }
 
-    pendingVolunteerOtpRef.current = null;
+    pendingVolunteerContextRef.current = null;
     setVolunteerPhoneVerifiedLocally(cleanPhone, true);
 
     const now = new Date().toISOString();
@@ -1238,7 +1238,7 @@ export const SevaProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsVolunteerLoggedIn(false);
     setCurrentVolunteer(null);
     setCurrentVolunteerMobile('');
-    pendingVolunteerOtpRef.current = null;
+    pendingVolunteerContextRef.current = null;
     try {
       localStorage.setItem(STORAGE_KEY_VOL_AUTH, 'false');
       localStorage.removeItem(STORAGE_KEY_VOL_PROFILE);

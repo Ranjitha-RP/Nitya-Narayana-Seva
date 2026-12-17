@@ -29,8 +29,9 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
   // Inputs always start completely blank every time the modal opens
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
+  const [verificationCode, setVerificationCode] = useState<string | null>(null);
   const [step, setStep] = useState<'phone' | 'otp' | 'already-registered'>('phone');
-  const [sentOtpPreview, setSentOtpPreview] = useState<string | null>(null);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -40,8 +41,9 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
     if (isOpen) {
       setPhone('');
       setOtp('');
+      setVerificationCode(null);
       setStep('phone');
-      setSentOtpPreview(null);
+      setResendNotice(null);
       setError(null);
       setIsLoading(false);
     }
@@ -58,6 +60,7 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
   const handlePhoneSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setResendNotice(null);
 
     const cleanPhone = phone.trim().replace(/\D/g, '');
     if (cleanPhone.length < 10) {
@@ -84,6 +87,7 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
         redirectTimerRef.current = window.setTimeout(() => {
           setPhone('');
           setOtp('');
+          setVerificationCode(null);
           onLoginSuccess();
           onClose();
         }, 1200);
@@ -92,7 +96,8 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
 
       if (res.status === 'OTP_SENT') {
         setOtp('');
-        setSentOtpPreview(res.otpPreview || null);
+        setVerificationCode(res.codePreview || null);
+        setResendNotice(null);
         setStep('otp');
       }
     } finally {
@@ -103,10 +108,11 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
   const handleOtpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setResendNotice(null);
 
     const cleanOtp = otp.trim().replace(/\D/g, '');
     if (cleanOtp.length !== 4) {
-      setError('OTP not correct. Please enter the 4-digit OTP sent to your number.');
+      setError('Code not correct. Please enter the 4-digit code shown above to prove you are a human.');
       return;
     }
 
@@ -116,11 +122,12 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
       if (res.success) {
         setPhone('');
         setOtp('');
-        setSentOtpPreview(null);
+        setVerificationCode(null);
+        setResendNotice(null);
         onLoginSuccess();
         onClose();
       } else {
-        setError(res.error || 'OTP not correct. Please verify the 4-digit code and try again.');
+        setError(res.error || 'Code not correct. Please enter the exact 4-digit code shown above and try again.');
       }
     } finally {
       setIsLoading(false);
@@ -129,15 +136,19 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
 
   const handleResendOtp = async () => {
     setError(null);
+    setResendNotice(null);
     setOtp('');
     setIsLoading(true);
     try {
       const res = await requestCoordinatorLogin(phone);
       if (res.status === 'OTP_SENT') {
-        setSentOtpPreview(res.otpPreview || null);
+        setVerificationCode(res.codePreview || null);
+        setResendNotice('A new 4-digit verification code has been generated above.');
       } else if (res.status === 'NOT_REGISTERED') {
         setError('Number not registered.');
         setStep('phone');
+      } else if (res.error) {
+        setError(res.error);
       }
     } finally {
       setIsLoading(false);
@@ -244,7 +255,7 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                   />
                 </div>
                 <p className="text-[11px] text-[#45382F]/65 mt-1.5 pl-1">
-                  First-time sign-in verifies via a 4-digit OTP. Returning verified coordinators sign in directly.
+                  First-time sign-in verifies with an on-screen 4-digit human verification code. Returning verified coordinators sign in directly.
                 </p>
               </div>
 
@@ -268,19 +279,20 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                 </div>
               )}
 
-              {/* OTP Sent Notice */}
-              <div className="p-3.5 rounded-2xl bg-[#F5EEDC] border border-[#C49A45]/30 text-xs text-[#45382F] space-y-1.5">
+              {/* On-Screen Human Verification Code Box */}
+              <div className="p-3.5 rounded-2xl bg-[#F5EEDC] border border-[#C49A45]/30 text-xs text-[#45382F] space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-[#C49A45]" />
-                    <span>4-Digit OTP Sent to +91 {phone}</span>
+                    <span>Human Verification Code (+91 {phone})</span>
                   </span>
                   <button
                     type="button"
                     onClick={() => {
                       setStep('phone');
                       setOtp('');
-                      setSentOtpPreview(null);
+                      setVerificationCode(null);
+                      setResendNotice(null);
                       setError(null);
                     }}
                     className="text-[11px] font-semibold text-[#C49A45] hover:underline flex items-center gap-1 cursor-pointer"
@@ -289,19 +301,27 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                     <span>Change</span>
                   </button>
                 </div>
-                {sentOtpPreview && (
-                  <p className="text-[11px] text-[#45382F]/80">
-                    Verification Code:{' '}
-                    <span className="font-mono font-bold text-sm text-[#45382F] bg-white px-2 py-0.5 rounded-lg border border-[#C49A45]/30 tracking-widest">
-                      {sentOtpPreview}
+                {verificationCode && (
+                  <div className="flex items-center gap-2.5 pt-0.5">
+                    <span className="text-xs font-medium text-[#45382F]/80">Verification Code:</span>
+                    <span className="px-3 py-1 rounded-xl bg-white border border-[#C49A45]/40 font-mono text-lg font-bold tracking-[0.25em] text-[#45382F] shadow-2xs select-all">
+                      {verificationCode}
                     </span>
+                  </div>
+                )}
+                <p className="text-[11px] text-[#45382F]/80">
+                  Enter the code shown above in the box below to prove you are a human.
+                </p>
+                {resendNotice && (
+                  <p className="text-[11px] font-semibold text-emerald-700">
+                    {resendNotice}
                   </p>
                 )}
               </div>
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#45382F]/80 mb-1.5">
-                  Enter 4-Digit OTP <span className="text-rose-500">*</span>
+                  Enter Code Shown Above <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-[#45382F]/40 absolute left-4 top-3.5" />
@@ -315,15 +335,15 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                     }}
                     required
                     maxLength={4}
-                    autoComplete="one-time-code"
-                    placeholder="Enter 4-digit OTP"
+                    autoComplete="off"
+                    placeholder="Enter the 4-digit code shown above"
                     className="w-full pl-11 pr-4 py-3 rounded-2xl bg-white border border-[#45382F]/20 text-[#45382F] font-mono text-base font-bold tracking-[0.35em] focus:outline-hidden focus:ring-2 focus:ring-[#C49A45] placeholder:text-xs placeholder:font-sans placeholder:font-normal placeholder:tracking-normal placeholder:text-[#45382F]/35"
                   />
                 </div>
               </div>
 
               <div className="flex items-center justify-between text-[11px] px-1">
-                <span className="text-[#45382F]/60">Didn&apos;t receive the code?</span>
+                <span className="text-[#45382F]/60">Need a different code?</span>
                 <button
                   type="button"
                   onClick={handleResendOtp}
@@ -331,7 +351,7 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                   className="font-semibold text-[#C49A45] hover:underline flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className="w-3 h-3" />
-                  <span>Resend 4-Digit OTP</span>
+                  <span>Generate New Code</span>
                 </button>
               </div>
 
@@ -341,7 +361,7 @@ export const CoordinatorLoginModal: React.FC<CoordinatorLoginModalProps> = ({
                   disabled={isLoading}
                   className="w-full py-3.5 px-5 rounded-2xl bg-[#C49A45] hover:bg-[#A57F32] text-white text-xs font-semibold uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-98 disabled:opacity-60"
                 >
-                  <span>{isLoading ? 'Verifying OTP...' : 'Verify OTP & Enter Portal'}</span>
+                  <span>{isLoading ? 'Checking Code...' : 'Verify Code & Enter Portal'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>

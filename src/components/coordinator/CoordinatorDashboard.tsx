@@ -1617,22 +1617,22 @@ export const CoordinatorDashboard: React.FC<CoordinatorDashboardProps> = ({
                   <p className="text-[11px] text-[#45382F]/60">Used for coordinator login & WhatsApp alerts</p>
                 </div>
 
-                {/* OTP Verification Status */}
+                {/* Human Verification Status */}
                 <div className="p-4 rounded-2xl bg-[#FFFDF7] border border-[#45382F]/10 space-y-1">
                   <div className="flex items-center justify-between text-[#45382F]/60">
                     <span className="font-semibold uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-[#819B82]" />
-                      <span>OTP Verification</span>
+                      <span>Human Verification</span>
                     </span>
                     <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full font-medium">
                       Already Registered
                     </span>
                   </div>
                   <p className="font-semibold text-xs text-[#45382F] pt-1">
-                    4-Digit Mobile OTP Verified
+                    4-Digit Verification Code Completed
                   </p>
                   <p className="text-[11px] text-[#45382F]/60">
-                    Future logins with this number skip OTP automatically
+                    Future logins with this number sign in directly
                   </p>
                 </div>
 
